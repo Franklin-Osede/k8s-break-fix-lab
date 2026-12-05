@@ -119,8 +119,10 @@ cmd_create() {
       --memory "$WORKER_MEM" --disk "$WORKER_DISK" --timeout 600
   done
 
-  # /etc/hosts on every VM. cloud-init regenerates /etc/hosts on boot when
-  # manage_etc_hosts is on, so turn that off first or the entries get lost.
+  # /etc/hosts on every VM. Multipass vendor-data sets manage_etc_hosts: true,
+  # which overrides /etc/cloud/cloud.cfg.d, so cloud-init rewrites /etc/hosts
+  # from its template on every boot. Add the entries to the template as well
+  # as to /etc/hosts so they survive reboots and snapshot restores.
   for vm in "${VMS[@]}"; do
     entries+=("$(vm_ip "$vm") ${vm}")
   done
@@ -128,9 +130,10 @@ cmd_create() {
     log "Updating /etc/hosts on ${vm}."
     {
       echo 'set -eu'
-      echo "echo 'manage_etc_hosts: false' > /etc/cloud/cloud.cfg.d/99-k8s-break-fix-lab.cfg"
+      echo 'tmpl=/etc/cloud/templates/hosts.debian.tmpl'
       for entry in "${entries[@]}"; do
         printf 'grep -qxF %q /etc/hosts || echo %q >> /etc/hosts\n' "$entry" "$entry"
+        printf 'grep -qxF %q "$tmpl" || echo %q >> "$tmpl"\n' "$entry" "$entry"
       done
     } | vm_sudo_script "$vm"
   done
