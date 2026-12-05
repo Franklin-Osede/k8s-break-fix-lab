@@ -98,6 +98,8 @@ bash setup/exam-shell.sh && source ~/.bashrc
 | Scenario | Symptom |
 | --- | --- |
 | [kubelet-down](scenarios/kubelet-down/README.md) | A worker node is `NotReady`. |
+| [kubelet-misconfig](scenarios/kubelet-misconfig/README.md) | A worker node is `NotReady`. |
+| [containerd-down](scenarios/containerd-down/README.md) | A worker node is `NotReady`. |
 
 ## Adding a scenario
 
