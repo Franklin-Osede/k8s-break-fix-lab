@@ -70,8 +70,9 @@ scripts/random.sh reveal     # show the recorded scenario and status
 scripts/random.sh reset      # restore the healthy state
 ```
 
-With only one scenario, blind mode is not really blind yet. It becomes useful as more
-scenarios are added.
+Blind mode picks from every scenario under `scenarios/`. All three current scenarios share the
+same symptom (a `NotReady` worker), so you have to find the cause instead of recognising
+the scenario.
 
 ### A specific scenario
 
@@ -81,7 +82,8 @@ scenarios/kubelet-down/verify.sh [node]   # exit 0 fixed, 1 not fixed, 2 error
 scenarios/kubelet-down/reset.sh [node]
 ```
 
-`verify.sh` waits up to `VERIFY_TIMEOUT` seconds (default 60) for the fix to take effect.
+`verify.sh` waits up to `VERIFY_TIMEOUT` seconds for the fix to take effect. The default
+depends on the scenario (60 to 120 seconds) and is listed in each scenario's README.
 
 ### Exam terminal setup
 
@@ -120,6 +122,12 @@ Create `scenarios/<name>/` (lowercase letters, digits and dashes) with:
 Conventions: `set -euo pipefail`, comments, an optional target node argument (default
 `node01`), node-level actions over `ssh`. Make the scripts executable; `random.sh` picks up
 any folder with an executable `inject.sh`.
+
+## Author
+
+Built by Franklin Osede, platform and DevOps engineer.
+[LinkedIn](https://www.linkedin.com/in/franklinosede/) ·
+[GitHub](https://github.com/Franklin-Osede)
 
 ## License
 
