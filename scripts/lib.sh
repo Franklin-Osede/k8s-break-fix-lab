@@ -66,6 +66,19 @@ require_worker_node() {
     die "Refusing to target '${node}': it runs kube-apiserver."
 }
 
+# Control-plane scenarios must target the single control-plane node of the lab.
+# Needs a working API server, so call it only before breaking anything.
+require_control_plane_node() {
+  local node="$1" hits count
+  hits="$(kubectl get nodes -l node-role.kubernetes.io/control-plane -o name)" ||
+    die "Could not list nodes (is the API server reachable?)."
+  count="$(grep -c . <<<"$hits" || true)"
+  [[ "$count" == "1" ]] ||
+    die "Expected exactly one control-plane node, found ${count}; this scenario is for a single control-plane lab."
+  grep -qxF "node/${node}" <<<"$hits" ||
+    die "Refusing to target '${node}': it is not the control-plane node."
+}
+
 # Prints the node's Ready condition status: True, False or Unknown.
 node_ready_status() {
   kubectl get node "$1" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}'
@@ -85,6 +98,19 @@ lab_ssh() {
   local node="$1"
   shift
   ssh -o BatchMode=yes -o ConnectTimeout=10 "$node" "$@"
+}
+
+# Run a command on a node: directly when the node is this machine (the scripts
+# run on the control plane, which has no ssh to itself), over ssh otherwise.
+# Stdin is passed through in both cases, so `... 'sudo -n bash -s' <<EOF` works.
+lab_on_node() {
+  local node="$1"
+  shift
+  if [[ "$node" == "$(hostname)" || "$node" == "$(hostname -s)" ]]; then
+    bash -c "$*"
+  else
+    lab_ssh "$node" "$@"
+  fi
 }
 
 # ---------------------------------------------------------------------------

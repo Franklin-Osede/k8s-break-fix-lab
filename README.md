@@ -46,7 +46,7 @@ Every injection goes through the checks in [scripts/lib.sh](scripts/lib.sh):
 | --- | --- |
 | `K8S_BREAK_FIX_LAB=1` | Must be set, or nothing is broken. |
 | `LAB_CONTEXT` | The current kubeconfig context must equal it. Default: `kubernetes-admin@kubernetes`. |
-| Control-plane guard | Nodes with a control-plane/master role label or a kube-apiserver pod are refused as targets. |
+| Control-plane guard | Node scenarios refuse nodes with a control-plane/master role label or a kube-apiserver pod. Control-plane scenarios (see below) are the only ones that touch the control plane, and only in a lab with a single control-plane node. |
 | One at a time | A new injection is refused while a previous one is still `injecting`, `active` or `failed`. |
 
 State is kept in `~/.k8s-break-fix/state` (mode 600): scenario, target node, timestamp and
@@ -100,6 +100,7 @@ bash setup/exam-shell.sh && source ~/.bashrc
 | [kubelet-down](scenarios/kubelet-down/README.md) | A worker node is `NotReady`. |
 | [kubelet-misconfig](scenarios/kubelet-misconfig/README.md) | A worker node is `NotReady`. |
 | [containerd-down](scenarios/containerd-down/README.md) | A worker node is `NotReady`. |
+| [kube-apiserver-misconfig](scenarios/kube-apiserver-misconfig/README.md) | `kubectl` cannot reach the API server. Control-plane scenario. |
 
 ## Adding a scenario
 
@@ -116,6 +117,9 @@ Create `scenarios/<name>/` (lowercase letters, digits and dashes) with:
   not the cause.
 - `reset.sh`: restores the healthy state. It must be safe to run repeatedly and must not
   change anything the scenario did not change.
+- `target` (optional): a file containing `control-plane` for scenarios that break the
+  control plane. Those call `require_control_plane_node` instead of `require_worker_node`,
+  are run on the control-plane node, and get no node argument from `scripts/random.sh`.
 
 Conventions: `set -euo pipefail`, comments, an optional target node argument (default
 `node01`), node-level actions over `ssh`. Make the scripts executable; `random.sh` picks up

@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Checks whether the kube-apiserver-misconfig scenario has been fixed.
+# The API server must report ready (/readyz) and serve a real request
+# (listing nodes), and must STAY that way for VERIFY_STABLE seconds.
+# A refused connection means "not fixed yet" (exit 1), not an error.
+# Usage: ./verify.sh [node]   (default: this machine's hostname)
+# Env:   VERIFY_TIMEOUT=<seconds>  total time to wait (default 180)
+#        VERIFY_STABLE=<seconds>   how long it must stay healthy (default 15)
+# Exit:  0 recovered | 1 not fixed | 2 error
+set -euo pipefail
+
+SCENARIO="kube-apiserver-misconfig"
+NODE="${1:-$(hostname)}"
+TIMEOUT="${VERIFY_TIMEOUT:-180}"
+STABLE="${VERIFY_STABLE:-15}"
+INTERVAL=5
+
+# shellcheck source=SCRIPTDIR/../../scripts/lib.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/lib.sh"
+
+[[ "$TIMEOUT" =~ ^[0-9]+$ ]] || die "VERIFY_TIMEOUT must be a whole number of seconds."
+[[ "$STABLE" =~ ^[0-9]+$ ]] || die "VERIFY_STABLE must be a whole number of seconds."
+
+# Read-only, but still only ever look at the lab cluster (exits 2 otherwise).
+require_lab_context
+
+api_healthy() {
+  [[ "$(kubectl get --raw='/readyz' --request-timeout=5s 2>/dev/null)" == "ok" ]] &&
+    kubectl get nodes --request-timeout=5s >/dev/null 2>&1
+}
+
+deadline=$((SECONDS + TIMEOUT))
+stable_since=""
+while true; do
+  if api_healthy; then
+    [[ -n "$stable_since" ]] || stable_since=$SECONDS
+    if ((SECONDS - stable_since >= STABLE)); then
+      printf 'RECOVERED: the API server is ready and has kept answering for %ss.\n' "$STABLE"
+      state_mark_recovered "$SCENARIO" "$NODE"
+      exit 0
+    fi
+  else
+    stable_since=""
+  fi
+
+  ((SECONDS < deadline)) || break
+  sleep "$INTERVAL"
+done
+
+printf 'NOT FIXED: the API server did not stay ready for %ss within %ss.\n' "$STABLE" "$TIMEOUT"
+exit 1

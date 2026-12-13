@@ -22,7 +22,7 @@ load_recorded() {
 }
 
 cmd_inject() {
-  local node="${1:-node01}" scenarios=() dir chosen log_file rc
+  local node="${1:-node01}" scenarios=() target_args=() dir chosen log_file rc
 
   require_lab_switch
   require_lab_context
@@ -41,14 +41,22 @@ cmd_inject() {
   log_file="${STATE_DIR}/last-inject.log"
   (umask 077 && : >"$log_file")
 
+  # Control-plane scenarios (a `target` file saying control-plane) always
+  # break the control plane, so they get no node argument.
+  target_args=("$node")
+  if [[ "$(cat "${chosen}/target" 2>/dev/null || true)" == "control-plane" ]]; then
+    target_args=()
+  fi
+
   rc=0
-  "${chosen}/inject.sh" "$node" >"$log_file" 2>&1 || rc=$?
+  "${chosen}/inject.sh" "${target_args[@]}" >"$log_file" 2>&1 || rc=$?
   if ((rc != 0)); then
     log "Injection failed (exit ${rc}). Details, with spoilers: ${log_file}"
     log "Then run: scripts/random.sh reveal / reset"
     exit 2
   fi
-  log "A random scenario is active on ${node}. Start troubleshooting."
+  # Do not name the node: for control-plane scenarios it would give them away.
+  log "A random scenario is active. Start troubleshooting."
   log "When done: scripts/random.sh check"
 }
 
