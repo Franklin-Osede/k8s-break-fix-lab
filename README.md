@@ -101,6 +101,7 @@ bash setup/exam-shell.sh && source ~/.bashrc
 | [kubelet-misconfig](scenarios/kubelet-misconfig/README.md) | A worker node is `NotReady`. |
 | [containerd-down](scenarios/containerd-down/README.md) | A worker node is `NotReady`. |
 | [kube-apiserver-misconfig](scenarios/kube-apiserver-misconfig/README.md) | `kubectl` cannot reach the API server. Control-plane scenario. |
+| [cni-cross-node](scenarios/cni-cross-node/README.md) | A pod cannot reach a Service whose pod runs on another node. All nodes are `Ready`. |
 
 ## Adding a scenario
 

@@ -79,6 +79,16 @@ require_control_plane_node() {
     die "Refusing to target '${node}': it is not the control-plane node."
 }
 
+# Prints the first Ready worker node other than the given one (empty if none).
+# Used by scenarios that need pods on two different nodes.
+other_worker_node() {
+  local skip="$1"
+  kubectl get nodes \
+    -l '!node-role.kubernetes.io/control-plane,!node-role.kubernetes.io/master' \
+    -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}' |
+    awk -v skip="$skip" '$1 != skip && $2 == "True" { print $1; exit }'
+}
+
 # Prints the node's Ready condition status: True, False or Unknown.
 node_ready_status() {
   kubectl get node "$1" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}'

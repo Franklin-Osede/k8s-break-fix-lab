@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Restores the healthy state for the cni-cross-node scenario.
+# Safe to run repeatedly. It removes only the exact firewall rule that
+# inject.sh recorded on the node (if it is still there), deletes the
+# scenario's namespace, then runs verify.sh.
+# Exit code: that of verify.sh (0 healthy, 1 not healthy, 2 error).
+# Usage: K8S_BREAK_FIX_LAB=1 ./reset.sh [node]   (default node: node01)
+set -euo pipefail
+
+NODE="${1:-node01}"
+NS="break-fix-cni"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# shellcheck source=SCRIPTDIR/../../scripts/lib.sh
+source "${SCRIPT_DIR}/../../scripts/lib.sh"
+
+require_lab_switch
+require_lab_context
+require_worker_node "$NODE"
+
+# Remote exit codes: 0 rule(s) removed | 10 nothing recorded | 11 recorded, but already gone.
+rc=0
+lab_ssh "$NODE" 'sudo -n bash -s' <<'REMOTE' || rc=$?
+set -euo pipefail
+DIR=/var/lib/k8s-break-fix/cni-cross-node
+
+[[ -f "$DIR/port" ]] || exit 10
+port="$(cat "$DIR/port")"
+[[ "$port" =~ ^[0-9]+$ ]] || { rm -f "$DIR/port"; exit 10; }
+
+removed=0
+while iptables -C INPUT -p udp --dport "$port" -j DROP 2>/dev/null; do
+  iptables -D INPUT -p udp --dport "$port" -j DROP
+  removed=$((removed + 1))
+done
+# The injection is undone: remove the record so a second reset is a no-op.
+rm -f "$DIR/port"
+((removed > 0)) || exit 11
+REMOTE
+
+case "$rc" in
+  0) log "Firewall rule from the injection removed on ${NODE}." ;;
+  10) log "Nothing to restore on ${NODE}: no injection recorded there." ;;
+  11) log "The rule from the injection was already gone on ${NODE} (fixed by hand)." ;;
+  *) die "Could not reset ${NODE} (ssh or sudo error, exit ${rc})." ;;
+esac
+
+# Remove the scenario's workload. Never touches anything else.
+if kubectl get namespace "$NS" >/dev/null 2>&1; then
+  kubectl delete namespace "$NS" --wait=false >/dev/null
+  log "Namespace ${NS} deleted."
+fi
+
+# verify.sh reports the health, decides the exit code and marks the state as
+# recovered on success.
+log "Checking pod traffic between nodes:"
+"${SCRIPT_DIR}/verify.sh" "$NODE"

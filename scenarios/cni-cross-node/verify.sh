@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# Checks whether the cni-cross-node scenario has been fixed.
+# Starts two fresh test pods, one on the target node and one on another worker,
+# and checks HTTP traffic between them in BOTH directions, twice in a row.
+# It does not depend on the scenario's workload, so it also works after reset.sh
+# has removed that workload.
+# Usage: ./verify.sh [node]   (default node: node01)
+# Env:   VERIFY_TIMEOUT=<seconds>  total time to wait (default 120)
+# Exit:  0 recovered | 1 not fixed | 2 connection/permission/setup error
+set -euo pipefail
+
+SCENARIO="cni-cross-node"
+NODE="${1:-node01}"
+TIMEOUT="${VERIFY_TIMEOUT:-120}"
+INTERVAL=5
+NS="default"
+POD_A="break-fix-net-a"   # on the target node
+POD_B="break-fix-net-b"   # on another worker
+IMAGE="busybox:1.36"
+
+# shellcheck source=SCRIPTDIR/../../scripts/lib.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/lib.sh"
+
+[[ "$TIMEOUT" =~ ^[0-9]+$ ]] || die "VERIFY_TIMEOUT must be a whole number of seconds."
+
+# Only ever look at (and create test pods in) the lab cluster.
+require_lab_context
+
+if ! ready="$(node_ready_status "$NODE" 2>&1)"; then
+  printf 'ERROR: cannot read node %s: %s\n' "$NODE" "$ready" >&2
+  exit 2
+fi
+if [[ "$ready" != "True" ]]; then
+  printf 'NOT FIXED: node %s is not Ready (Ready=%s).\n' "$NODE" "${ready:-unknown}"
+  exit 1
+fi
+
+OTHER="$(other_worker_node "$NODE")"
+[[ -n "$OTHER" ]] || { printf 'ERROR: no other Ready worker node to test against.\n' >&2; exit 2; }
+
+# Always remove the test pods, whatever happens.
+cleanup() {
+  kubectl delete pod "$POD_A" "$POD_B" -n "$NS" --ignore-not-found --wait=false >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+
+# Each test pod serves "ok" on port 8080 and has wget to call the other one.
+test_pod() {
+  cat <<YAML
+apiVersion: v1
+kind: Pod
+metadata:
+  name: $1
+  namespace: ${NS}
+  labels:
+    app.kubernetes.io/part-of: k8s-break-fix-lab
+spec:
+  nodeName: $2
+  restartPolicy: Never
+  terminationGracePeriodSeconds: 0
+  containers:
+  - name: net
+    image: ${IMAGE}
+    imagePullPolicy: IfNotPresent
+    command: ["sh", "-c", "mkdir -p /www && echo ok >/www/index.html && exec httpd -f -p 8080 -h /www"]
+YAML
+}
+
+# Start from fresh pods: an old pod could hide a fix that does not survive.
+kubectl delete pod "$POD_A" "$POD_B" -n "$NS" --ignore-not-found --wait=true >/dev/null 2>&1 || true
+if ! { test_pod "$POD_A" "$NODE"; echo '---'; test_pod "$POD_B" "$OTHER"; } | kubectl apply -f - >/dev/null; then
+  printf 'ERROR: could not create the test pods.\n' >&2
+  exit 2
+fi
+
+if ! kubectl wait pod "$POD_A" "$POD_B" -n "$NS" --for=condition=Ready --timeout="${TIMEOUT}s" >/dev/null 2>&1; then
+  printf 'ERROR: the test pods did not start (on %s and %s). Check image pulls with kubectl describe.\n' "$NODE" "$OTHER" >&2
+  exit 2
+fi
+
+ip_a="$(kubectl get pod "$POD_A" -n "$NS" -o jsonpath='{.status.podIP}')"
+ip_b="$(kubectl get pod "$POD_B" -n "$NS" -o jsonpath='{.status.podIP}')"
+
+# Returns 0 if pod $1 gets "ok" from IP $2.
+reaches() {
+  [[ "$(kubectl exec "$1" -n "$NS" -- wget -qO- -T 3 "http://${2}:8080/" 2>/dev/null)" == "ok" ]]
+}
+
+# The traffic check gets its own TIMEOUT, so a slow image pull does not eat it.
+deadline=$((SECONDS + TIMEOUT))
+passes=0
+while true; do
+  a_to_b=fail
+  b_to_a=fail
+  reaches "$POD_A" "$ip_b" && a_to_b=ok
+  reaches "$POD_B" "$ip_a" && b_to_a=ok
+
+  if [[ "$a_to_b" == ok && "$b_to_a" == ok ]]; then
+    passes=$((passes + 1))
+    if ((passes >= 2)); then
+      printf 'RECOVERED: pods on %s and %s reach each other in both directions.\n' "$NODE" "$OTHER"
+      state_mark_recovered "$SCENARIO" "$NODE"
+      exit 0
+    fi
+  else
+    passes=0
+  fi
+
+  if ((SECONDS >= deadline)); then
+    printf 'NOT FIXED: pod traffic between %s and %s is broken (%s -> %s: %s, %s -> %s: %s).\n' \
+      "$NODE" "$OTHER" "$NODE" "$OTHER" "$a_to_b" "$OTHER" "$NODE" "$b_to_a"
+    exit 1
+  fi
+  sleep "$INTERVAL"
+done

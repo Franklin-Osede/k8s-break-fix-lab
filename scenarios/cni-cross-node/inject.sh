@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+# Breaks pod traffic between nodes for the cni-cross-node scenario.
+# Deploys a small client/web workload on two different workers, checks that it
+# works, then breaks the pod network on the target node only.
+# Usage: K8S_BREAK_FIX_LAB=1 ./inject.sh [node]   (default node: node01)
+# Env:   INJECT_TIMEOUT=<seconds>  how long to wait for each stage (default 120)
+set -euo pipefail
+
+SCENARIO="cni-cross-node"
+NODE="${1:-node01}"
+TIMEOUT="${INJECT_TIMEOUT:-120}"
+NS="break-fix-cni"
+
+# shellcheck source=SCRIPTDIR/../../scripts/lib.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/lib.sh"
+
+[[ "$TIMEOUT" =~ ^[0-9]+$ ]] || die "INJECT_TIMEOUT must be a whole number of seconds."
+
+# Safety first: opt-in switch, right cluster, nothing pending, worker only.
+require_lab_switch
+require_lab_context
+require_no_active_injection
+require_worker_node "$NODE"
+require_node_ready "$NODE"
+
+# The web pod needs a second, healthy worker.
+OTHER="$(other_worker_node "$NODE")"
+[[ -n "$OTHER" ]] || die "No other Ready worker node found; this scenario needs two workers."
+require_worker_node "$OTHER"
+
+# The scenario is written for Flannel with the VXLAN backend.
+lab_ssh "$NODE" 'ip -d link show flannel.1 2>/dev/null | grep -q vxlan' ||
+  die "No Flannel VXLAN device (flannel.1) on ${NODE}; this scenario needs Flannel with VXLAN."
+
+# Record the attempt BEFORE changing anything, so reset.sh can clean up even
+# after an interrupted injection.
+state_write "$SCENARIO" "$NODE" injecting
+
+fail() {
+  state_write "$SCENARIO" "$NODE" failed
+  die "$* Run ./reset.sh ${NODE} to restore."
+}
+
+# 1. The workload: web on the other worker, client on the target node.
+kubectl apply -f - >/dev/null <<YAML || fail "Could not create the workload."
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ${NS}
+  labels:
+    app.kubernetes.io/part-of: k8s-break-fix-lab
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: ${NS}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: web
+  template:
+    metadata:
+      labels:
+        app: web
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: ${OTHER}
+      containers:
+      - name: nginx
+        image: nginx:1.27-alpine
+        ports:
+        - containerPort: 80
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+  namespace: ${NS}
+spec:
+  selector:
+    app: web
+  ports:
+  - port: 80
+    targetPort: 80
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: client
+  namespace: ${NS}
+  labels:
+    app: client
+spec:
+  nodeName: ${NODE}
+  terminationGracePeriodSeconds: 0
+  containers:
+  - name: busybox
+    image: busybox:1.36
+    command: ["sh", "-c", "while true; do sleep 3600; done"]
+YAML
+
+log "Waiting up to ${TIMEOUT}s for the workload to start (web on ${OTHER}, client on ${NODE})."
+kubectl -n "$NS" rollout status deployment/web --timeout="${TIMEOUT}s" >/dev/null 2>&1 ||
+  fail "The web Deployment did not become ready."
+kubectl -n "$NS" wait pod client --for=condition=Ready --timeout="${TIMEOUT}s" >/dev/null 2>&1 ||
+  fail "The client pod did not become ready."
+
+WEB_IP="$(kubectl -n "$NS" get pods -l app=web -o jsonpath='{.items[0].status.podIP}')"
+[[ -n "$WEB_IP" ]] || fail "Could not read the web pod IP."
+
+# Returns 0 if the client gets an answer from the web pod across nodes.
+client_reaches_web() {
+  kubectl -n "$NS" exec client -- wget -qO- -T 3 "http://${WEB_IP}/" >/dev/null 2>&1
+}
+
+# 2. Baseline: traffic between nodes must work BEFORE we break it, otherwise
+#    the cluster was already broken and the scenario would be misleading.
+deadline=$((SECONDS + TIMEOUT))
+until client_reaches_web; do
+  ((SECONDS < deadline)) || fail "The client cannot reach the web pod even before the injection; the pod network is already broken."
+  sleep 3
+done
+log "Baseline OK: client on ${NODE} reaches web (${WEB_IP}) on ${OTHER}."
+
+# 3. The break, on the target node only, as root:
+#    drop the inbound UDP port that Flannel uses for its VXLAN overlay. The
+#    port is read from the flannel.1 device, and stored first so reset.sh
+#    removes exactly this rule and nothing else.
+# Remote exit codes: 0 ok | 3 flannel.1 or its port not found | 4 already injected.
+rc=0
+lab_ssh "$NODE" 'sudo -n bash -s' <<'REMOTE' || rc=$?
+set -euo pipefail
+DIR=/var/lib/k8s-break-fix/cni-cross-node
+
+[[ -f "$DIR/port" ]] && { echo "an injection is already recorded in $DIR" >&2; exit 4; }
+port="$(ip -d link show flannel.1 | grep -o 'dstport [0-9]*' | awk '{print $2}')"
+[[ "$port" =~ ^[0-9]+$ ]] || { echo "could not read the VXLAN port of flannel.1" >&2; exit 3; }
+
+mkdir -p "$DIR"
+chmod 700 "$DIR"
+echo "$port" >"$DIR/port"
+iptables -I INPUT 1 -p udp --dport "$port" -j DROP
+REMOTE
+
+((rc == 0)) || fail "Injection failed on ${NODE} (exit ${rc})."
+
+# 4. Only mark the scenario active once the client really cannot reach web.
+deadline=$((SECONDS + TIMEOUT))
+while client_reaches_web; do
+  ((SECONDS < deadline)) || fail "The rule was added on ${NODE}, but the client still reaches web."
+  sleep 3
+done
+
+state_write "$SCENARIO" "$NODE" active
+log "Injection complete on ${NODE}: pods on ${NODE} can no longer reach pods on other nodes."
