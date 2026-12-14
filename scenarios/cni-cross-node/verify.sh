@@ -5,13 +5,17 @@
 # It does not depend on the scenario's workload, so it also works after reset.sh
 # has removed that workload.
 # Usage: ./verify.sh [node]   (default node: node01)
-# Env:   VERIFY_TIMEOUT=<seconds>  total time to wait (default 120)
-# Exit:  0 recovered | 1 not fixed | 2 connection/permission/setup error
+# Env:   VERIFY_TIMEOUT=<seconds>      time to wait for working traffic (default 120)
+#        VERIFY_POD_TIMEOUT=<seconds>  time to wait for the test pods to start,
+#                                      image pull included (default 180)
+# Exit:  0 recovered | 1 not fixed (traffic) | 2 connection/permission/setup error
+#        A test pod that never starts is a setup error (2), never "not fixed".
 set -euo pipefail
 
 SCENARIO="cni-cross-node"
 NODE="${1:-node01}"
 TIMEOUT="${VERIFY_TIMEOUT:-120}"
+POD_TIMEOUT="${VERIFY_POD_TIMEOUT:-180}"
 INTERVAL=5
 NS="default"
 POD_A="break-fix-net-a"   # on the target node
@@ -22,6 +26,7 @@ IMAGE="busybox:1.36"
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/lib.sh"
 
 [[ "$TIMEOUT" =~ ^[0-9]+$ ]] || die "VERIFY_TIMEOUT must be a whole number of seconds."
+[[ "$POD_TIMEOUT" =~ ^[0-9]+$ ]] || die "VERIFY_POD_TIMEOUT must be a whole number of seconds."
 
 # Only ever look at (and create test pods in) the lab cluster.
 require_lab_context
@@ -73,8 +78,12 @@ if ! { test_pod "$POD_A" "$NODE"; echo '---'; test_pod "$POD_B" "$OTHER"; } | ku
   exit 2
 fi
 
-if ! kubectl wait pod "$POD_A" "$POD_B" -n "$NS" --for=condition=Ready --timeout="${TIMEOUT}s" >/dev/null 2>&1; then
-  printf 'ERROR: the test pods did not start (on %s and %s). Check image pulls with kubectl describe.\n' "$NODE" "$OTHER" >&2
+# Stage 1: the pods must start. This says nothing about the pod network yet.
+if ! kubectl wait pod "$POD_A" "$POD_B" -n "$NS" --for=condition=Ready --timeout="${POD_TIMEOUT}s" >/dev/null 2>&1; then
+  printf 'SETUP ERROR: the test pods did not start within %ss, so traffic was not tested.\n' "$POD_TIMEOUT" >&2
+  kubectl get pod "$POD_A" "$POD_B" -n "$NS" \
+    -o custom-columns='POD:.metadata.name,NODE:.spec.nodeName,PHASE:.status.phase,WAITING:.status.containerStatuses[0].state.waiting.reason' >&2 || true
+  printf 'Raise VERIFY_POD_TIMEOUT if the image is still downloading.\n' >&2
   exit 2
 fi
 
@@ -86,7 +95,7 @@ reaches() {
   [[ "$(kubectl exec "$1" -n "$NS" -- wget -qO- -T 3 "http://${2}:8080/" 2>/dev/null)" == "ok" ]]
 }
 
-# The traffic check gets its own TIMEOUT, so a slow image pull does not eat it.
+# Stage 2: traffic. It gets its own TIMEOUT, so a slow image pull does not eat it.
 deadline=$((SECONDS + TIMEOUT))
 passes=0
 while true; do

@@ -23,14 +23,16 @@ rc=0
 lab_ssh "$NODE" 'sudo -n bash -s' <<'REMOTE' || rc=$?
 set -euo pipefail
 DIR=/var/lib/k8s-break-fix/cni-cross-node
+COMMENT=node-hardening
 
 [[ -f "$DIR/port" ]] || exit 10
 port="$(cat "$DIR/port")"
 [[ "$port" =~ ^[0-9]+$ ]] || { rm -f "$DIR/port"; exit 10; }
 
 removed=0
-while iptables -C INPUT -p udp --dport "$port" -j DROP 2>/dev/null; do
-  iptables -D INPUT -p udp --dport "$port" -j DROP
+# Only rules with the scenario's port AND comment: never a rule you added yourself.
+while iptables -C INPUT -p udp --dport "$port" -m comment --comment "$COMMENT" -j DROP 2>/dev/null; do
+  iptables -D INPUT -p udp --dport "$port" -m comment --comment "$COMMENT" -j DROP
   removed=$((removed + 1))
 done
 # The injection is undone: remove the record so a second reset is a no-op.

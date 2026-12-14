@@ -41,7 +41,16 @@ fail() {
   die "$* Run ./reset.sh ${NODE} to restore."
 }
 
-# 1. The workload: web on the other worker, client on the target node.
+# 1. Start from a clean namespace: a previous run fixed by hand and checked
+#    with random.sh check leaves its workload behind.
+if kubectl get namespace "$NS" >/dev/null 2>&1; then
+  log "Removing the namespace ${NS} left from a previous run."
+  kubectl delete namespace "$NS" --wait=false >/dev/null || fail "Could not delete the old namespace ${NS}."
+  kubectl wait --for=delete "namespace/${NS}" --timeout="${TIMEOUT}s" >/dev/null 2>&1 ||
+    fail "The old namespace ${NS} was not deleted within ${TIMEOUT}s."
+fi
+
+# 2. The workload: web on the other worker, client on the target node.
 kubectl apply -f - >/dev/null <<YAML || fail "Could not create the workload."
 apiVersion: v1
 kind: Namespace
@@ -115,7 +124,7 @@ client_reaches_web() {
   kubectl -n "$NS" exec client -- wget -qO- -T 3 "http://${WEB_IP}/" >/dev/null 2>&1
 }
 
-# 2. Baseline: traffic between nodes must work BEFORE we break it, otherwise
+# 3. Baseline: traffic between nodes must work BEFORE we break it, otherwise
 #    the cluster was already broken and the scenario would be misleading.
 deadline=$((SECONDS + TIMEOUT))
 until client_reaches_web; do
@@ -124,29 +133,46 @@ until client_reaches_web; do
 done
 log "Baseline OK: client on ${NODE} reaches web (${WEB_IP}) on ${OTHER}."
 
-# 3. The break, on the target node only, as root:
-#    drop the inbound UDP port that Flannel uses for its VXLAN overlay. The
-#    port is read from the flannel.1 device, and stored first so reset.sh
-#    removes exactly this rule and nothing else.
-# Remote exit codes: 0 ok | 3 flannel.1 or its port not found | 4 already injected.
+# 4. The break, on the target node only, as root:
+#    drop inbound packets on the UDP port that Flannel uses for its VXLAN
+#    overlay. The port is read from the flannel.1 device (8472 by default,
+#    but configurable). The rule carries the neutral comment "node-hardening",
+#    so reset.sh can remove exactly this rule and nothing else. The port is
+#    stored BEFORE the rule is added, so an interrupted run is still resettable.
+#    A record left by a run that was fixed by hand (rule gone) is cleared.
+# Remote exit codes: 0 ok | 3 flannel.1 or its port not found | 4 rule already active.
 rc=0
-lab_ssh "$NODE" 'sudo -n bash -s' <<'REMOTE' || rc=$?
+port="$(
+  lab_ssh "$NODE" 'sudo -n bash -s' <<'REMOTE'
+
 set -euo pipefail
 DIR=/var/lib/k8s-break-fix/cni-cross-node
+COMMENT=node-hardening
 
-[[ -f "$DIR/port" ]] && { echo "an injection is already recorded in $DIR" >&2; exit 4; }
+if [[ -f "$DIR/port" ]]; then
+  old="$(cat "$DIR/port")"
+  if [[ "$old" =~ ^[0-9]+$ ]] &&
+    iptables -C INPUT -p udp --dport "$old" -m comment --comment "$COMMENT" -j DROP 2>/dev/null; then
+    echo "the rule from a previous injection is still active" >&2
+    exit 4
+  fi
+  rm -f "$DIR/port"
+fi
+
 port="$(ip -d link show flannel.1 | grep -o 'dstport [0-9]*' | awk '{print $2}')"
 [[ "$port" =~ ^[0-9]+$ ]] || { echo "could not read the VXLAN port of flannel.1" >&2; exit 3; }
 
 mkdir -p "$DIR"
 chmod 700 "$DIR"
 echo "$port" >"$DIR/port"
-iptables -I INPUT 1 -p udp --dport "$port" -j DROP
+iptables -I INPUT 1 -p udp --dport "$port" -m comment --comment "$COMMENT" -j DROP
+echo "$port"
 REMOTE
+)" || rc=$?
 
 ((rc == 0)) || fail "Injection failed on ${NODE} (exit ${rc})."
 
-# 4. Only mark the scenario active once the client really cannot reach web.
+# 5. Only mark the scenario active once the client really cannot reach web.
 deadline=$((SECONDS + TIMEOUT))
 while client_reaches_web; do
   ((SECONDS < deadline)) || fail "The rule was added on ${NODE}, but the client still reaches web."
@@ -154,4 +180,4 @@ while client_reaches_web; do
 done
 
 state_write "$SCENARIO" "$NODE" active
-log "Injection complete on ${NODE}: pods on ${NODE} can no longer reach pods on other nodes."
+log "Injection complete on ${NODE}: inbound VXLAN (UDP ${port}) is dropped there, so pod traffic between ${NODE} and other nodes fails in both directions."
