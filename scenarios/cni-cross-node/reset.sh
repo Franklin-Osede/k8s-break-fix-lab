@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # Restores the healthy state for the cni-cross-node scenario.
 # Safe to run repeatedly. It removes only the exact firewall rule that
-# inject.sh recorded on the node (if it is still there), deletes the
-# scenario's namespace, then runs verify.sh.
+# inject.sh added (recorded port + its comment), deletes the namespace only if
+# this scenario created it (label check) and waits for that, then runs verify.sh.
 # Exit code: that of verify.sh (0 healthy, 1 not healthy, 2 error).
 # Usage: K8S_BREAK_FIX_LAB=1 ./reset.sh [node]   (default node: node01)
 set -euo pipefail
 
 NODE="${1:-node01}"
-NS="break-fix-cni"
+NS="break-fix-app"
+SCENARIO="cni-cross-node"
+TIMEOUT="${RESET_TIMEOUT:-120}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # shellcheck source=SCRIPTDIR/../../scripts/lib.sh
@@ -47,10 +49,17 @@ case "$rc" in
   *) die "Could not reset ${NODE} (ssh or sudo error, exit ${rc})." ;;
 esac
 
-# Remove the scenario's workload. Never touches anything else.
-if kubectl get namespace "$NS" >/dev/null 2>&1; then
+# Remove the workload, but only if THIS scenario created the namespace: it is
+# shared with other scenarios. Wait for the deletion, so the next injection
+# does not find it still Terminating.
+owner="$(kubectl get namespace "$NS" -o jsonpath='{.metadata.labels.k8s-break-fix-lab/scenario}' 2>/dev/null || true)"
+if [[ "$owner" == "$SCENARIO" ]]; then
   kubectl delete namespace "$NS" --wait=false >/dev/null
+  kubectl wait --for=delete "namespace/${NS}" --timeout="${TIMEOUT}s" >/dev/null 2>&1 ||
+    die "Namespace ${NS} was not deleted within ${TIMEOUT}s."
   log "Namespace ${NS} deleted."
+elif kubectl get namespace "$NS" >/dev/null 2>&1; then
+  log "Namespace ${NS} exists but was not created by ${SCENARIO} (label: '${owner:-none}'); left untouched."
 fi
 
 # verify.sh reports the health, decides the exit code and marks the state as

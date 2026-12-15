@@ -9,7 +9,7 @@ set -euo pipefail
 SCENARIO="cni-cross-node"
 NODE="${1:-node01}"
 TIMEOUT="${INJECT_TIMEOUT:-120}"
-NS="break-fix-cni"
+NS="break-fix-app"
 
 # shellcheck source=SCRIPTDIR/../../scripts/lib.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/lib.sh"
@@ -32,6 +32,13 @@ require_worker_node "$OTHER"
 lab_ssh "$NODE" 'ip -d link show flannel.1 2>/dev/null | grep -q vxlan' ||
   die "No Flannel VXLAN device (flannel.1) on ${NODE}; this scenario needs Flannel with VXLAN."
 
+# The namespace is shared by the scenarios that start from "client cannot reach
+# web". Never reuse or delete one that is already there: it belongs to an
+# earlier run, which its own reset.sh must clean up first.
+if kubectl get namespace "$NS" >/dev/null 2>&1; then
+  die "Namespace ${NS} already exists (from an earlier run). Run 'scripts/random.sh reset' or that scenario's reset.sh first."
+fi
+
 # Record the attempt BEFORE changing anything, so reset.sh can clean up even
 # after an interrupted injection.
 state_write "$SCENARIO" "$NODE" injecting
@@ -41,16 +48,7 @@ fail() {
   die "$* Run ./reset.sh ${NODE} to restore."
 }
 
-# 1. Start from a clean namespace: a previous run fixed by hand and checked
-#    with random.sh check leaves its workload behind.
-if kubectl get namespace "$NS" >/dev/null 2>&1; then
-  log "Removing the namespace ${NS} left from a previous run."
-  kubectl delete namespace "$NS" --wait=false >/dev/null || fail "Could not delete the old namespace ${NS}."
-  kubectl wait --for=delete "namespace/${NS}" --timeout="${TIMEOUT}s" >/dev/null 2>&1 ||
-    fail "The old namespace ${NS} was not deleted within ${TIMEOUT}s."
-fi
-
-# 2. The workload: web on the other worker, client on the target node.
+# 1. The workload: web on the other worker, client on the target node.
 kubectl apply -f - >/dev/null <<YAML || fail "Could not create the workload."
 apiVersion: v1
 kind: Namespace
@@ -58,6 +56,7 @@ metadata:
   name: ${NS}
   labels:
     app.kubernetes.io/part-of: k8s-break-fix-lab
+    k8s-break-fix-lab/scenario: ${SCENARIO}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -124,7 +123,7 @@ client_reaches_web() {
   kubectl -n "$NS" exec client -- wget -qO- -T 3 "http://${WEB_IP}/" >/dev/null 2>&1
 }
 
-# 3. Baseline: traffic between nodes must work BEFORE we break it, otherwise
+# 2. Baseline: traffic between nodes must work BEFORE we break it, otherwise
 #    the cluster was already broken and the scenario would be misleading.
 deadline=$((SECONDS + TIMEOUT))
 until client_reaches_web; do
@@ -133,7 +132,7 @@ until client_reaches_web; do
 done
 log "Baseline OK: client on ${NODE} reaches web (${WEB_IP}) on ${OTHER}."
 
-# 4. The break, on the target node only, as root:
+# 3. The break, on the target node only, as root:
 #    drop inbound packets on the UDP port that Flannel uses for its VXLAN
 #    overlay. The port is read from the flannel.1 device (8472 by default,
 #    but configurable). The rule carries the neutral comment "node-hardening",
@@ -172,7 +171,7 @@ REMOTE
 
 ((rc == 0)) || fail "Injection failed on ${NODE} (exit ${rc})."
 
-# 5. Only mark the scenario active once the client really cannot reach web.
+# 4. Only mark the scenario active once the client really cannot reach web.
 deadline=$((SECONDS + TIMEOUT))
 while client_reaches_web; do
   ((SECONDS < deadline)) || fail "The rule was added on ${NODE}, but the client still reaches web."

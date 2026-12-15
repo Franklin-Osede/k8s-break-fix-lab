@@ -2,11 +2,10 @@
 
 ## Symptom
 
-After injection, the pod `client` in the namespace `break-fix-cni` cannot reach the
+After injection, the pod `client` in the namespace `break-fix-app` cannot reach the
 Service `web` in the same namespace. Every node is `Ready` and every pod is `Running`.
 
-The two pods run on different worker nodes: `client` on the target node (default
-`node01`), `web` on another worker.
+Task: from `client`, restore access to `http://web`.
 
 ## Goal
 
@@ -21,6 +20,10 @@ export K8S_BREAK_FIX_LAB=1
 ./verify.sh [node]    # check your fix (VERIFY_TIMEOUT=120 by default)
 ./reset.sh [node]     # give up and restore the healthy state
 ```
+
+`inject.sh` refuses to start while the namespace `break-fix-app` exists. After a manual
+fix and `scripts/random.sh check`, run `scripts/random.sh reset` (or `./reset.sh`) to
+remove it. `reset.sh` deletes the namespace only if this scenario created it.
 
 `verify.sh` starts two short-lived test pods in `default` (one on the target node, one on
 another worker) and checks traffic between them in both directions. It needs the
