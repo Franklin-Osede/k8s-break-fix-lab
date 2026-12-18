@@ -158,7 +158,7 @@ if [[ -f "$DIR/port" ]]; then
   rm -f "$DIR/port"
 fi
 
-port="$(ip -d link show flannel.1 | grep -o 'dstport [0-9]*' | awk '{print $2}')"
+port="$(ip -d link show flannel.1 2>/dev/null | grep -o 'dstport [0-9]*' | awk '{print $2}')"
 [[ "$port" =~ ^[0-9]+$ ]] || { echo "could not read the VXLAN port of flannel.1" >&2; exit 3; }
 
 mkdir -p "$DIR"
