@@ -141,6 +141,7 @@ bash setup/exam-shell.sh && source ~/.bashrc
 | [containerd-down](scenarios/containerd-down/README.md) | A worker node is `NotReady`. |
 | [kube-apiserver-misconfig](scenarios/kube-apiserver-misconfig/README.md) | `kubectl` cannot reach the API server. Control-plane scenario. |
 | [cni-cross-node](scenarios/cni-cross-node/README.md) | From `client` in `break-fix-app`, `http://web` does not answer. All nodes are `Ready`. |
+| [service-no-endpoints](scenarios/service-no-endpoints/README.md) | From `client` in `break-fix-app`, `http://web` does not answer. All nodes are `Ready`. |
 
 ## Adding a scenario
 

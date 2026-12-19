@@ -1,0 +1,140 @@
+#!/usr/bin/env bash
+# Breaks the web Service for the service-no-endpoints scenario.
+# Deploys the shared client/web workload on two different workers, checks that
+# it works, then changes the Service selector so it matches no pod.
+# Usage: K8S_BREAK_FIX_LAB=1 ./inject.sh [node]   (default node: node01)
+# Env:   INJECT_TIMEOUT=<seconds>  how long to wait for each stage (default 120)
+set -euo pipefail
+
+SCENARIO="service-no-endpoints"
+NODE="${1:-node01}"
+TIMEOUT="${INJECT_TIMEOUT:-120}"
+NS="break-fix-app"
+# The selector after the break. reset.sh only undoes exactly this value.
+BROKEN_SELECTOR='{"app":"webapp"}'
+
+# shellcheck source=SCRIPTDIR/../../scripts/lib.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/lib.sh"
+
+[[ "$TIMEOUT" =~ ^[0-9]+$ ]] || die "INJECT_TIMEOUT must be a whole number of seconds."
+
+# Safety first: opt-in switch, right cluster, nothing pending, worker only.
+require_lab_switch
+require_lab_context
+require_no_active_injection
+require_worker_node "$NODE"
+require_node_ready "$NODE"
+
+OTHER="$(other_worker_node "$NODE")"
+[[ -n "$OTHER" ]] || die "No other Ready worker node found; this scenario needs two workers."
+require_worker_node "$OTHER"
+
+# The namespace is shared by the scenarios that start from "client cannot reach
+# web". Never reuse or delete one that is already there.
+if kubectl get namespace "$NS" >/dev/null 2>&1; then
+  die "Namespace ${NS} already exists (from an earlier run). Run 'scripts/random.sh reset' or that scenario's reset.sh first."
+fi
+
+# Record the attempt BEFORE changing anything.
+state_write "$SCENARIO" "$NODE" injecting
+
+fail() {
+  state_write "$SCENARIO" "$NODE" failed
+  die "$* Run ./reset.sh ${NODE} to restore."
+}
+
+# 1. The workload: same shape as the other scenarios of this family.
+kubectl apply -f - >/dev/null <<YAML || fail "Could not create the workload."
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ${NS}
+  labels:
+    app.kubernetes.io/part-of: k8s-break-fix-lab
+    k8s-break-fix-lab/scenario: ${SCENARIO}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: ${NS}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: web
+  template:
+    metadata:
+      labels:
+        app: web
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: ${OTHER}
+      containers:
+      - name: nginx
+        image: nginx:1.27-alpine
+        ports:
+        - containerPort: 80
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+  namespace: ${NS}
+spec:
+  selector:
+    app: web
+  ports:
+  - port: 80
+    targetPort: 80
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: client
+  namespace: ${NS}
+  labels:
+    app: client
+spec:
+  nodeName: ${NODE}
+  terminationGracePeriodSeconds: 0
+  containers:
+  - name: busybox
+    image: busybox:1.36
+    command: ["sh", "-c", "while true; do sleep 3600; done"]
+YAML
+
+log "Waiting up to ${TIMEOUT}s for the workload to start (web on ${OTHER}, client on ${NODE})."
+kubectl -n "$NS" rollout status deployment/web --timeout="${TIMEOUT}s" >/dev/null 2>&1 ||
+  fail "The web Deployment did not become ready."
+kubectl -n "$NS" wait pod client --for=condition=Ready --timeout="${TIMEOUT}s" >/dev/null 2>&1 ||
+  fail "The client pod did not become ready."
+
+# Returns 0 if the client gets the nginx page through the Service name.
+client_reaches_web() {
+  kubectl -n "$NS" exec client -- wget -qO- -T 3 "http://web/" 2>/dev/null | grep -q 'Welcome to nginx'
+}
+
+# 2. Baseline: the Service must work BEFORE we break it.
+deadline=$((SECONDS + TIMEOUT))
+until client_reaches_web; do
+  ((SECONDS < deadline)) || fail "The client cannot reach http://web even before the injection."
+  sleep 3
+done
+log "Baseline OK: client on ${NODE} reaches http://web (pod on ${OTHER})."
+
+# 3. The break: point the Service selector at a label no pod has.
+#    A merge patch replaces the value of the "app" key.
+kubectl -n "$NS" patch service web --type merge \
+  -p "{\"spec\":{\"selector\":${BROKEN_SELECTOR}}}" >/dev/null ||
+  fail "Could not patch the web Service."
+
+# 4. Only mark the scenario active once the client really cannot reach web.
+deadline=$((SECONDS + TIMEOUT))
+while client_reaches_web; do
+  ((SECONDS < deadline)) || fail "The Service was changed, but the client still reaches http://web."
+  sleep 3
+done
+
+state_write "$SCENARIO" "$NODE" active
+log "Injection complete: the web Service selector matches no pod, so it has no endpoints."
