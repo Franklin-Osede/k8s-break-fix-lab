@@ -1,0 +1,26 @@
+# service-no-endpoints
+
+## Symptom
+
+After injection, the pod `client` in the namespace `break-fix-app` cannot reach the
+Service `web` in the same namespace. Every node is `Ready` and every pod is `Running`.
+
+Task: from `client`, restore access to `http://web`.
+
+## Goal
+
+Make `http://web` answer from `client` again, with a fix that survives the `web` pods
+being recreated by their Deployment. Do not delete the namespace or restore a snapshot.
+
+## Run
+
+```bash
+export K8S_BREAK_FIX_LAB=1
+./inject.sh [node]    # break it (client runs on [node], default node01)
+./verify.sh [node]    # check your fix (VERIFY_TIMEOUT=60 by default)
+./reset.sh [node]     # give up and restore the healthy state
+```
+
+`inject.sh` refuses to start while the namespace `break-fix-app` exists. After a manual
+fix and `scripts/random.sh check`, run `scripts/random.sh reset` (or `./reset.sh`) to
+remove it. `reset.sh` deletes the namespace only if this scenario created it.
