@@ -6,12 +6,18 @@
 #   3. the fix survives a rollout: every key=value of the Service selector is
 #      in the Deployment's pod template labels. Relabelling the running pod by
 #      hand makes 1 and 2 pass, but the next pod would not match.
-# Usage: ./verify.sh [node]   (default node: node01; kept for a common interface)
+# Usage: ./verify.sh [--once] [node]   (default node: node01; kept for a common interface)
+#   --once  observe once and answer now, no waiting. Used by selftest.sh.
 # Env:   VERIFY_TIMEOUT=<seconds>  total time to wait (default 60)
 # Exit:  0 recovered | 1 not fixed | 2 connection/setup error
 set -euo pipefail
 
 SCENARIO="service-no-endpoints"
+ONCE=0
+if [[ "${1:-}" == "--once" ]]; then
+  ONCE=1
+  shift
+fi
 NODE="${1:-node01}"
 TIMEOUT="${VERIFY_TIMEOUT:-60}"
 INTERVAL=5
@@ -42,7 +48,12 @@ map_lines() {
 }
 
 passes=0
+need=2
 deadline=$((SECONDS + TIMEOUT))
+if ((ONCE == 1)); then
+  need=1
+  deadline=$SECONDS
+fi
 while true; do
   reach=fail
   kubectl -n "$NS" exec client -- wget -qO- -T 3 "http://web/" 2>/dev/null | grep -q 'Welcome to nginx' && reach=ok
@@ -59,7 +70,7 @@ while true; do
 
   if [[ "$reach" == ok && "$ready" -gt 0 && "$durable" == yes ]]; then
     passes=$((passes + 1))
-    if ((passes >= 2)); then
+    if ((passes >= need)); then
       printf 'RECOVERED: client reaches http://web, the Service has %s ready endpoint(s), and new web pods will match it.\n' "$ready"
       state_mark_recovered "$SCENARIO" "$NODE"
       exit 0
