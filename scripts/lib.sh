@@ -30,10 +30,28 @@ die() {
 # Safety checks
 # ---------------------------------------------------------------------------
 
-# Explicit opt-in switch, so nothing breaks by accident.
+# Explicit opt-in switch, so nothing breaks by accident. Every script that
+# changes the cluster calls it, so it also takes the lab lock.
 require_lab_switch() {
   [[ "${K8S_BREAK_FIX_LAB:-}" == "1" ]] ||
     die "Refusing to run: set K8S_BREAK_FIX_LAB=1 to confirm this is a disposable training cluster."
+  lab_lock
+}
+
+# One lab operation at a time (inject, reset, selftest), enforced with flock.
+# The state file alone cannot stop two processes that check it at the same
+# moment. The first caller takes the lock on fd 9 and exports
+# K8S_BREAK_FIX_LOCK_HELD=1, so the scripts it starts (for example random.sh
+# starting inject.sh, or selftest.sh starting everything) do not lock again.
+# The lock is released when that first process exits.
+lab_lock() {
+  [[ "${K8S_BREAK_FIX_LOCK_HELD:-}" == "1" ]] && return 0
+  command -v flock >/dev/null 2>&1 || die "flock not found (package util-linux)."
+  mkdir -p "$STATE_DIR"
+  chmod 700 "$STATE_DIR"
+  exec 9>"${STATE_DIR}/lock"
+  flock -n 9 || die "Another lab operation is running (lock: ${STATE_DIR}/lock). Wait for it to finish."
+  export K8S_BREAK_FIX_LOCK_HELD=1
 }
 
 # Never touch any cluster other than the configured lab context.

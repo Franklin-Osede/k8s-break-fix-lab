@@ -1,0 +1,161 @@
+#!/usr/bin/env bash
+# Acceptance test for one scenario, run ON the control-plane node.
+#
+# Two paths, each from a healthy cluster back to a healthy cluster:
+#   Recovery:    inject -> symptom -> verify --once (expect 1) -> diagnose ->
+#                fix -> verify (expect 0) -> reset -> reset again
+#   Abandonment: inject -> verify --once (expect 1) -> reset -> reset again
+# Then a clean-environment check. If a stage fails, the rest of that path is
+# skipped and an emergency reset runs. A failed clean check fails the run.
+#
+# Usage:  K8S_BREAK_FIX_LAB=1 scripts/selftest.sh <scenario> [node]
+# Env:    LAB_REVISION  git revision to record (default: checksum of the files)
+# Output: ~/.k8s-break-fix/runs/<run-id>/report.md   (transcript.md, results.tsv)
+# Exit:   0 PASS | 1 FAIL | 2 could not start
+#
+# The scenario needs drill.sh and a verify.sh that supports --once.
+# shellcheck disable=SC2016  # backticks in printf formats are Markdown, not expansions
+set -euo pipefail
+
+# shellcheck source=SCRIPTDIR/lib.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
+
+SCENARIO="${1:-}"
+NODE="${2:-node01}"
+[[ "$SCENARIO" =~ ^[a-z0-9-]+$ && -d "${LAB_ROOT}/scenarios/${SCENARIO}" ]] ||
+  die "Usage: scripts/selftest.sh <scenario> [node]  (scenario not found: '${SCENARIO}')"
+DIR="${LAB_ROOT}/scenarios/${SCENARIO}"
+
+# Takes the lab lock for the whole run; child scripts see it and do not lock again.
+require_lab_switch
+require_lab_context
+require_no_active_injection
+
+[[ -x "${DIR}/drill.sh" ]] || die "${SCENARIO} has no executable drill.sh yet."
+grep -q -- '--once' "${DIR}/verify.sh" || die "${SCENARIO}/verify.sh does not support --once yet."
+
+# Control-plane scenarios get no node argument (same rule as random.sh).
+TARGET=("$NODE")
+[[ "$(cat "${DIR}/target" 2>/dev/null || true)" == "control-plane" ]] && TARGET=()
+
+RUN_ID="${SCENARIO}-$(date -u +%Y%m%dT%H%M%SZ)"
+RUN_DIR="${STATE_DIR}/runs/${RUN_ID}"
+export RUN_DIR
+(umask 077 && mkdir -p "$RUN_DIR")
+TRANSCRIPT="${RUN_DIR}/transcript.md"
+RESULTS="${RUN_DIR}/results.tsv"
+REPORT="${RUN_DIR}/report.md"
+: >"$TRANSCRIPT"
+: >"$RESULTS"
+
+REVISION="${LAB_REVISION:-files-sha256:$(cd "$LAB_ROOT" && find "scenarios/${SCENARIO}" scripts -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-12)}"
+
+result() { printf '%s\t%s\t%s\n' "$1" "$2" "${3:-}" >>"$RESULTS"; }
+
+# Runs one stage and records it. Usage: stage "Name" <expected exit> command...
+stage() {
+  local name="$1" want="$2" rc=0 out start
+  shift 2
+  start=$SECONDS
+  printf '\n## %s\n\n`%s`\n\n' "$name" "${*#"${LAB_ROOT}/"}" >>"$TRANSCRIPT"
+  out="$("$@" 2>&1)" || rc=$?
+  {
+    printf '```text\n%s\n```\n' "$out"
+    printf 'exit: %s (expected %s), %ss\n' "$rc" "$want" "$((SECONDS - start))"
+  } >>"$TRANSCRIPT"
+  if [[ "$rc" == "$want" ]]; then
+    result "$name" PASS "$((SECONDS - start))s"
+    printf '  %-28s PASS\n' "$name"
+    return 0
+  fi
+  result "$name" FAIL "exit ${rc}, expected ${want}"
+  printf '  %-28s FAIL (exit %s, expected %s)\n' "$name" "$rc" "$want"
+  return 1
+}
+
+skip() {
+  local s
+  for s in "$@"; do
+    result "$s" SKIPPED ""
+    printf '  %-28s SKIPPED\n' "$s"
+  done
+}
+
+emergency_reset() {
+  stage "Emergency reset" 0 "${DIR}/reset.sh" "${TARGET[@]}" || true
+}
+
+printf 'Self-test %s (node %s)\n' "$SCENARIO" "$NODE"
+
+# --- Recovery path -----------------------------------------------------------
+recovery_ok=1
+if stage "Injection" 0 "${DIR}/inject.sh" "${TARGET[@]}"; then
+  if stage "Opening symptom" 0 "${DIR}/drill.sh" symptom "$NODE" &&
+    stage "Broken verification" 1 "${DIR}/verify.sh" --once "${TARGET[@]}" &&
+    stage "Diagnostic evidence" 0 "${DIR}/drill.sh" diagnose "$NODE" &&
+    stage "Automated repair" 0 "${DIR}/drill.sh" fix "$NODE" &&
+    stage "Recovery verification" 0 "${DIR}/verify.sh" "${TARGET[@]}"; then
+    stage "Reset after repair" 0 "${DIR}/reset.sh" "${TARGET[@]}" || recovery_ok=0
+    stage "Reset idempotency" 0 "${DIR}/reset.sh" "${TARGET[@]}" || recovery_ok=0
+  else
+    recovery_ok=0
+    emergency_reset
+  fi
+else
+  recovery_ok=0
+  emergency_reset
+fi
+if ((recovery_ok == 0)); then
+  # Fill in the stages that did not run, so the table is always complete.
+  for s in "Opening symptom" "Broken verification" "Diagnostic evidence" "Automated repair" \
+    "Recovery verification" "Reset after repair" "Reset idempotency"; do
+    grep -q "^${s}"$'\t' "$RESULTS" || skip "$s"
+  done
+fi
+
+# --- Abandonment path (only after a clean recovery path) ---------------------
+if ((recovery_ok == 1)); then
+  if stage "Re-injection" 0 "${DIR}/inject.sh" "${TARGET[@]}" &&
+    stage "Broken again" 1 "${DIR}/verify.sh" --once "${TARGET[@]}"; then
+    stage "Reset while broken" 0 "${DIR}/reset.sh" "${TARGET[@]}" || true
+    stage "Reset idempotency (2)" 0 "${DIR}/reset.sh" "${TARGET[@]}" || true
+  else
+    emergency_reset
+    skip "Reset while broken" "Reset idempotency (2)"
+  fi
+else
+  skip "Re-injection" "Broken again" "Reset while broken" "Reset idempotency (2)"
+fi
+
+# --- Clean environment -------------------------------------------------------
+status="$(state_get status)"
+if [[ "$status" == "recovered" ]]; then
+  result "State recovered" PASS ""
+  printf '  %-28s PASS\n' "State recovered"
+else
+  result "State recovered" FAIL "status=${status:-none}"
+  printf '  %-28s FAIL (status=%s)\n' "State recovered" "${status:-none}"
+fi
+stage "Environment clean" 0 "${DIR}/drill.sh" clean "$NODE" || true
+
+# --- Report ------------------------------------------------------------------
+overall=PASS
+grep -qE $'\t(FAIL|SKIPPED)\t' "$RESULTS" && overall=FAIL
+
+node_info="$(kubectl get node "$NODE" -o jsonpath='{.status.nodeInfo.kubeletVersion} / {.status.nodeInfo.containerRuntimeVersion} / {.status.nodeInfo.osImage}' 2>/dev/null || echo unknown)"
+{
+  printf '# Self-test report: %s\n\n' "$SCENARIO"
+  printf -- '- Result: **%s**\n' "$overall"
+  printf -- '- Run: %s\n' "$RUN_ID"
+  printf -- '- Revision: %s\n' "$REVISION"
+  printf -- '- Target node: %s\n' "$NODE"
+  printf -- '- Node: %s\n\n' "$node_info"
+  printf '| Stage | Result | Detail |\n| --- | --- | --- |\n'
+  while IFS=$'\t' read -r n r d; do printf '| %s | %s | %s |\n' "$n" "$r" "$d"; done <"$RESULTS"
+  printf '\n---\n\n# Transcript\n'
+  cat "$TRANSCRIPT"
+} >"$REPORT"
+chmod 600 "$REPORT"
+
+printf '  %s\n  %-28s %s\n\nReport: %s\n' "----------------------------------------" "OVERALL" "$overall" "$REPORT"
+[[ "$overall" == PASS ]]

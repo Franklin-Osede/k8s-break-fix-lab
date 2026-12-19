@@ -48,6 +48,7 @@ Every injection goes through the checks in [scripts/lib.sh](scripts/lib.sh):
 | `LAB_CONTEXT` | The current kubeconfig context must equal it. Default: `kubernetes-admin@kubernetes`. |
 | Control-plane guard | Node scenarios refuse nodes with a control-plane/master role label or a kube-apiserver pod. Control-plane scenarios (see below) are the only ones that touch the control plane, and only in a lab with a single control-plane node. |
 | One at a time | A new injection is refused while a previous one is still `injecting`, `active` or `failed`. |
+| Lab lock | `inject`, `reset` and `selftest` take an exclusive `flock` on `~/.k8s-break-fix/lock`, so two lab operations never run at the same time. |
 
 State is kept in `~/.k8s-break-fix/state` (mode 600): scenario, target node, timestamp and
 status (`injecting`, `active`, `failed`, `recovered`). It is written **before** anything is
@@ -82,6 +83,33 @@ scenarios/kubelet-down/reset.sh [node]
 ```
 
 `verify.sh` waits up to `VERIFY_TIMEOUT` seconds (default 60) for the fix to take effect.
+
+### Self-test (scenario authors)
+
+`scripts/selftest.sh` is an acceptance test for one scenario. Run it on the control plane,
+on a healthy cluster. It holds the lab lock for the whole run.
+
+```bash
+scripts/selftest.sh cni-cross-node [node]
+```
+
+It runs two paths and a final check:
+
+- **Recovery:** inject, opening symptom, `verify.sh --once` (must say not fixed),
+  diagnosis, scripted fix, `verify.sh` (must recover), reset, reset again.
+- **Abandonment:** inject, `verify.sh --once` (must say not fixed), reset while broken,
+  reset again.
+- **Clean environment:** no state, workload, rules or probe pods left behind.
+
+The diagnosis and the fix come from the scenario's `drill.sh`: the commands of the
+walkthrough, in order, with step IDs (S symptom, D diagnosis, F fix, C clean) and checks
+on the evidence each step must show. The report, with every command and its real output,
+is written to `~/.k8s-break-fix/runs/<run-id>/report.md`. Exit code: `0` PASS, `1` FAIL,
+`2` could not start.
+
+`drill.sh` contains the solution, so do not read it before practising a scenario. Only
+scenarios with a `drill.sh` and `verify.sh --once` can be self-tested; the others are
+being added one by one.
 
 ### Exam terminal setup
 
@@ -118,6 +146,9 @@ Create `scenarios/<name>/` (lowercase letters, digits and dashes) with:
   not the cause.
 - `reset.sh`: restores the healthy state. It must be safe to run repeatedly and must not
   change anything the scenario did not change.
+- `drill.sh` (needed for `scripts/selftest.sh`): the walkthrough as phases `symptom`,
+  `diagnose`, `fix` and `clean`, using the helpers in `scripts/test/drill-lib.sh`. Its
+  `verify.sh` must also accept `--once` (observe once, do not wait for recovery).
 - `target` (optional): a file containing `control-plane` for scenarios that break the
   control plane. Those call `require_control_plane_node` instead of `require_worker_node`,
   are run on the control-plane node, and get no node argument from `scripts/random.sh`.

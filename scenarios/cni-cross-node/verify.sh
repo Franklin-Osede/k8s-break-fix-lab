@@ -4,7 +4,9 @@
 # and checks HTTP traffic between them in BOTH directions, twice in a row.
 # It does not depend on the scenario's workload, so it also works after reset.sh
 # has removed that workload.
-# Usage: ./verify.sh [node]   (default node: node01)
+# Usage: ./verify.sh [--once] [node]   (default node: node01)
+#   --once  observe once and answer now: one traffic check, no waiting for
+#           recovery (the test pods still need to start). Used by selftest.sh.
 # Env:   VERIFY_TIMEOUT=<seconds>      time to wait for working traffic (default 120)
 #        VERIFY_POD_TIMEOUT=<seconds>  time to wait for the test pods to start,
 #                                      image pull included (default 180)
@@ -13,6 +15,11 @@
 set -euo pipefail
 
 SCENARIO="cni-cross-node"
+ONCE=0
+if [[ "${1:-}" == "--once" ]]; then
+  ONCE=1
+  shift
+fi
 NODE="${1:-node01}"
 TIMEOUT="${VERIFY_TIMEOUT:-120}"
 POD_TIMEOUT="${VERIFY_POD_TIMEOUT:-180}"
@@ -97,6 +104,11 @@ reaches() {
 
 # Stage 2: traffic. It gets its own TIMEOUT, so a slow image pull does not eat it.
 deadline=$((SECONDS + TIMEOUT))
+need=2
+if ((ONCE == 1)); then
+  deadline=$SECONDS
+  need=1
+fi
 passes=0
 while true; do
   a_to_b=fail
@@ -106,7 +118,7 @@ while true; do
 
   if [[ "$a_to_b" == ok && "$b_to_a" == ok ]]; then
     passes=$((passes + 1))
-    if ((passes >= 2)); then
+    if ((passes >= need)); then
       printf 'RECOVERED: pods on %s and %s reach each other in both directions.\n' "$NODE" "$OTHER"
       state_mark_recovered "$SCENARIO" "$NODE"
       exit 0
