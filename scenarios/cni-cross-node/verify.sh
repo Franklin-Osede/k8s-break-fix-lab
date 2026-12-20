@@ -127,7 +127,10 @@ while true; do
     passes=0
   fi
 
-  if ((SECONDS >= deadline)); then
+  # Out of time, but only if the last check FAILED: a passing check always
+  # gets to finish the stability run (otherwise a fix that lands right at the
+  # deadline would be reported as "not fixed" while everything works).
+  if ((SECONDS >= deadline && passes == 0)); then
     # A failed "kubectl exec" can also mean the API went away. Only report
     # "not fixed" (exit 1) if the API still answers; otherwise it is an error.
     if ! kubectl get --raw='/readyz' --request-timeout=5s >/dev/null 2>&1; then

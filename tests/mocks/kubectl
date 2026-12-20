@@ -85,6 +85,11 @@ if a and a[0] == "apply":
     out("")
 
 # workload
+# Lab 5 verify probe pods
+if "break-fix-net" in j and "exec" in j:
+    out("ok")
+if "break-fix-net" in j and "podIP" in j:
+    out("10.244.9.9")
 if "get pod client" in j:
     out("pod/client\n", 0 if ns_exists else 1)
 if "exec client" in j:

@@ -27,6 +27,14 @@ NODE="${2:-node01}"
   die "Usage: scripts/selftest.sh <scenario> [node]  (scenario not found: '${SCENARIO}')"
 DIR="${LAB_ROOT}/scenarios/${SCENARIO}"
 
+# runs/<scenario>-latest points at the report of the LAST COMPLETED run of this
+# scenario. Remove it before any check: if this run stops for any reason
+# before its report exists, reading the link fails instead of silently
+# returning an older report. (scripts/selftest-local.sh does not rely on it:
+# it reads the exact "Report:" path this run prints.)
+LATEST="${STATE_DIR}/runs/${SCENARIO}-latest"
+rm -f "$LATEST"
+
 # Takes the lab lock for the whole run; child scripts see it and do not lock again.
 require_lab_switch
 require_lab_context
@@ -43,11 +51,6 @@ RUN_ID="${SCENARIO}-$(date -u +%Y%m%dT%H%M%SZ)"
 RUN_DIR="${STATE_DIR}/runs/${RUN_ID}"
 export RUN_DIR
 (umask 077 && mkdir -p "$RUN_DIR")
-# runs/<scenario>-latest points at the report of the LAST COMPLETED run of this
-# scenario. Remove it now: if this run dies before its report exists, reading
-# the link fails instead of silently returning an older report.
-LATEST="${STATE_DIR}/runs/${SCENARIO}-latest"
-rm -f "$LATEST"
 TRANSCRIPT="${RUN_DIR}/transcript.md"
 RESULTS="${RUN_DIR}/results.tsv"
 REPORT="${RUN_DIR}/report.md"

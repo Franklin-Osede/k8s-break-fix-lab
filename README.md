@@ -105,6 +105,19 @@ reproducibly: only files tracked by git, unpacked into a fresh folder, validated
 scripts/sync.sh        # on the Mac, from the repo
 ```
 
+### Self-test from the Mac
+
+[scripts/selftest-local.sh](scripts/selftest-local.sh) syncs, then runs the self-test of
+each scenario in turn and **stops at the first one that does not pass**, so a cluster left
+in a bad state never produces misleading results for the next scenario. It fetches the
+report of each run by the exact path that run printed, checks that it belongs to that
+scenario and run, and saves it atomically to `~/dev/personal/lab-reports/report-<scenario>.md`
+(change with `REPORT_DIR`). The report of a failed run is kept too.
+
+```bash
+scripts/selftest-local.sh kubelet-down cni-cross-node service-no-endpoints coredns-broken
+```
+
 ### Self-test (scenario authors)
 
 `scripts/selftest.sh` is an acceptance test for one scenario. Run it on the control plane,
@@ -157,10 +170,13 @@ tests/run.sh            # all cases
 tests/run.sh coredns    # only cases whose name contains "coredns"
 ```
 
-Current cases: interrupted CoreDNS injection, inject → reset → reset, reset with the API
-down, a failed namespace lookup during reset, a failed verify during reset (the namespace
-is kept so the next reset checks again), and an existing namespace that must never be
-adopted. Every failure-handling fix gets a case here.
+Current cases: interrupted CoreDNS injection; inject → reset → reset; reset with the API
+down; a failed namespace lookup during reset (Labs 5 and 7); a failed verify during reset
+(the namespace is kept so the next reset checks again); an existing namespace that must
+never be adopted, also when the existence check is flaky; a verify whose first passing
+check lands at the deadline; and `selftest-local.sh` stopping at the first failure and
+never copying an old report. Every failure-handling fix gets a case here, and the case
+must fail against the old code.
 
 ### Exam terminal setup
 

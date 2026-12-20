@@ -52,13 +52,19 @@ esac
 # Remove the workload, but only if THIS scenario created the namespace: it is
 # shared with other scenarios. Wait for the deletion, so the next injection
 # does not find it still Terminating.
-owner="$(kubectl get namespace "$NS" -o jsonpath='{.metadata.labels.k8s-break-fix-lab/scenario}' 2>/dev/null || true)"
+# A failed lookup is an error: otherwise a transient API failure here would
+# skip the deletion, verify.sh would pass on its own probe pods, and the
+# scenario would be "recovered" with its namespace still there.
+ns_info="$(kubectl get namespace "$NS" --ignore-not-found -o jsonpath='{.metadata.name} {.metadata.labels.k8s-break-fix-lab/scenario}')" ||
+  die "Cannot read namespace ${NS} (is the API server reachable?); state not changed."
+owner="${ns_info#* }"
+[[ -n "$ns_info" ]] || owner=""
 if [[ "$owner" == "$SCENARIO" ]]; then
   kubectl delete namespace "$NS" --wait=false >/dev/null
   kubectl wait --for=delete "namespace/${NS}" --timeout="${TIMEOUT}s" >/dev/null 2>&1 ||
     die "Namespace ${NS} was not deleted within ${TIMEOUT}s."
   log "Namespace ${NS} deleted."
-elif kubectl get namespace "$NS" >/dev/null 2>&1; then
+elif [[ -n "$ns_info" ]]; then
   log "Namespace ${NS} exists but was not created by ${SCENARIO} (label: '${owner:-none}'); left untouched."
 fi
 

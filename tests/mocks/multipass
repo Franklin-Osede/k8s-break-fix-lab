@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Fake multipass for the regression tests. Only "multipass exec <vm> -- ..." is
+# supported. A self-test run is simulated per scenario with MOCK_SELFTEST, e.g.
+#   MOCK_SELFTEST="kubelet-down:pass cni-cross-node:fail service-no-endpoints:noreport"
+# Every simulated run is logged to $MOCK_STATE/selftest-calls.
+set -euo pipefail
+[[ "${1:-}" == exec ]] || { echo "fake multipass: only exec" >&2; exit 1; }
+shift 3   # exec <vm> --
+if [[ "$1" == cat ]]; then exec cat "$2"; fi
+if [[ "$1" == true ]]; then exit 0; fi
+cmd="${*: -1}"
+scenario="$(sed -n 's/.*selftest\.sh \([a-z0-9-]*\).*/\1/p' <<<"$cmd")"
+[[ -n "$scenario" ]] || { echo "fake multipass: unsupported command: $cmd" >&2; exit 1; }
+echo "$scenario" >>"$MOCK_STATE/selftest-calls"
+result="$(tr ' ' '\n' <<<"${MOCK_SELFTEST:-}" | sed -n "s/^${scenario}://p")"
+run_id="${scenario}-20261220T000000Z"
+dir="$MOCK_STATE/runs/$run_id"
+echo "Self-test ${scenario} (node node01)"
+case "$result" in
+  pass | fail)
+    mkdir -p "$dir"
+    overall="$([[ "$result" == pass ]] && echo PASS || echo FAIL)"
+    printf '# Self-test report: %s\n\n- Result: **%s**\n- Scenario: %s\n- Run: %s\n' "$scenario" "$overall" "$scenario" "$run_id" >"$dir/report.md"
+    printf '  OVERALL %s\n\nReport: %s\n' "$overall" "$dir/report.md"
+    [[ "$result" == pass ]]
+    ;;
+  *)
+    echo "[lab] ERROR: A previous injection is still recorded as 'active'." >&2
+    exit 2
+    ;;
+esac

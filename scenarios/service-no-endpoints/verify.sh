@@ -87,7 +87,10 @@ while true; do
     passes=0
   fi
 
-  if ((SECONDS >= deadline)); then
+  # Out of time, but only if the last check FAILED: a passing check always
+  # gets to finish the stability run (otherwise a fix that lands right at the
+  # deadline would be reported as "not fixed" while everything works).
+  if ((SECONDS >= deadline && passes == 0)); then
     if [[ "$reach" == ok && "$ready" -gt 0 ]]; then
       printf 'NOT FIXED: client reaches http://web now, but pods recreated by the web Deployment would not match the Service.\n'
     else

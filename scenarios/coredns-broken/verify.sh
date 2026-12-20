@@ -71,7 +71,10 @@ while true; do
     passes=0
   fi
 
-  if ((SECONDS >= deadline)); then
+  # Out of time, but only if the last check FAILED: a passing check always
+  # gets to finish the stability run (otherwise a fix that lands right at the
+  # deadline would be reported as "not fixed" while everything works).
+  if ((SECONDS >= deadline && passes == 0)); then
     # A failed exec can also mean the API or exec itself is broken: then it is
     # an error, not "not fixed".
     if ! kubectl -n "$NS" exec client -- true >/dev/null 2>&1; then

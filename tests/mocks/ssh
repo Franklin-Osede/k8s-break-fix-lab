@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Fake ssh for the regression tests: the remote side reports "nothing recorded"
+# (exit 10) to the scenarios' reset scripts, and answers simple checks.
+cat >/dev/null 2>&1 || true
+cmd="${*: -1}"
+case "$cmd" in
+  *"bash -s"*) exit 10 ;;
+  *"systemctl is-active"*) echo active ;;
+  *) exit 0 ;;
+esac
