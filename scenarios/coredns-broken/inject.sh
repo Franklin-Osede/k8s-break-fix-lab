@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
 # Breaks cluster DNS for the coredns-broken scenario.
 # Deploys the shared client/web workload on two different workers, checks that
-# it works by name, then changes the CoreDNS configuration so cluster names no
-# longer resolve. CoreDNS keeps running; only its configuration is wrong.
+# it works by name, then puts a typo in the CoreDNS configuration ("kubernets"
+# for "kubernetes") and replaces the CoreDNS pods: the new pods cannot parse
+# the Corefile and crash, so the kube-dns Service has no endpoints and names
+# fail inside the cluster. Nothing leaves the cluster, so the symptom does not
+# depend on the DNS of the host network (an earlier design, a wrong zone name,
+# let cluster names leak to upstream DNS, which answered differently on each
+# network).
 # Run it ON the control plane (it keeps a copy of the original Corefile there).
 # Usage: K8S_BREAK_FIX_LAB=1 ./inject.sh [node]   (default node: node01)
 # Env:   INJECT_TIMEOUT=<seconds>  how long to wait for each stage (default 120)
@@ -139,7 +144,7 @@ log "Baseline OK: client on ${NODE} reaches http://web (pod on ${OTHER})."
 mkdir -p "$DIR"
 chmod 700 "$DIR"
 kubectl -n kube-system get configmap coredns -o jsonpath='{.data.Corefile}' >"$ORIG" || fail "Could not save the Corefile."
-sed 's/kubernetes cluster\.local /kubernetes cluster.locall /' "$ORIG" >"$BROKEN"
+sed 's/kubernetes cluster\.local /kubernets cluster.local /' "$ORIG" >"$BROKEN"
 cmp -s "$ORIG" "$BROKEN" && fail "The Corefile edit did not apply."
 data="$(kubectl create configmap coredns -n kube-system --from-file=Corefile="$BROKEN" --dry-run=client -o jsonpath='{.data}')" ||
   fail "Could not build the ConfigMap patch."
@@ -152,18 +157,18 @@ kubectl -n kube-system patch configmap coredns --type merge -p "{\"data\":${data
 live="$(corefile_sha)" || fail "Cannot read the CoreDNS ConfigMap after the patch."
 [[ "$live" == "$(cat "$SHA")" ]] || fail "The live Corefile does not match the recorded change."
 
-# CoreDNS would reload on its own within a minute or two; a restart makes it
-# immediate and deterministic.
-kubectl -n kube-system rollout restart deployment/coredns >/dev/null || fail "Could not restart CoreDNS."
-kubectl -n kube-system rollout status deployment/coredns --timeout="${TIMEOUT}s" >/dev/null 2>&1 ||
-  fail "CoreDNS did not become ready after the change."
+# Running CoreDNS pods would ignore an invalid Corefile (their reload plugin
+# keeps the last good one). Replacing them makes the new config take effect:
+# the new pods fail to parse it and crash.
+kubectl -n kube-system delete pod -l k8s-app=kube-dns --wait=false >/dev/null ||
+  fail "Could not replace the CoreDNS pods."
 
 # 4. Only mark the scenario active once the name really fails.
 deadline=$((SECONDS + TIMEOUT))
 while client_reaches_web; do
-  ((SECONDS < deadline)) || fail "CoreDNS was changed, but the client still reaches http://web by name."
+  ((SECONDS < deadline)) || fail "CoreDNS was broken, but the client still reaches http://web by name."
   sleep 3
 done
 
 state_write "$SCENARIO" "$NODE" active
-log "Injection complete: CoreDNS no longer serves the cluster.local zone."
+log "Injection complete: CoreDNS cannot parse its Corefile, so cluster names do not resolve."

@@ -42,7 +42,7 @@ ns_exists = os.path.exists(NS)
 if os.environ.get("NS_CHECK") == "fail" and a[:3] == ["get", "namespace", "break-fix-app"] and len(a) == 3:
     refused()
 owner = open(NS).read() if ns_exists else ""
-dns_ok = (os.path.exists(CF) and "cluster.locall" not in open(CF).read()
+dns_ok = (os.path.exists(CF) and "kubernets " not in open(CF).read()
           and not os.environ.get("DNS_ALWAYS_BROKEN"))
 
 # nodes (lib.sh safety checks and other_worker_node)

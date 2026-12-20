@@ -32,21 +32,21 @@ web_pod_running_elsewhere() {
   o="$(out_or_fail kubectl -n "$NS" get pods -l app=web -o jsonpath='{.items[0].spec.nodeName} {.items[0].status.phase}')" || return 1
   [[ "${o#* }" == Running && "${o%% *}" != "$NODE" && -n "${o%% *}" ]]
 }
-coredns_pods_ready() {
+coredns_pods_not_ready() {
   local o
   o="$(out_or_fail kubectl -n kube-system get pods -l k8s-app=kube-dns -o jsonpath='{range .items[*]}{.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}')" || return 1
-  [[ -n "$o" ]] && ! grep -vqx True <<<"$o"
+  [[ -n "$o" ]] && ! grep -qx True <<<"$o"
 }
-kube_dns_has_endpoints() {
+kube_dns_no_ready_endpoints() {
   local o
   o="$(out_or_fail kubectl -n kube-system get endpointslices -l kubernetes.io/service-name=kube-dns -o jsonpath='{range .items[*].endpoints[*]}{.conditions.ready}{"\n"}{end}')" || return 1
-  grep -q '^true$' <<<"$o"
+  ! grep -q '^true$' <<<"$o"
 }
 corefile() { out_or_fail kubectl -n kube-system get configmap coredns -o jsonpath='{.data.Corefile}'; }
 corefile_has_original_zone() {
   local o
   o="$(corefile)" || return 1
-  grep -q 'kubernetes cluster\.local ' <<<"$o" && ! grep -q 'cluster\.locall' <<<"$o"
+  grep -q 'kubernetes cluster\.local ' <<<"$o" && ! grep -q 'kubernets ' <<<"$o"
 }
 coredns_available() {
   local o
@@ -94,30 +94,33 @@ diagnose() {
   step D03 "Ask DNS directly"
   run "kubectl -n $NS exec client -- nslookup ${FQDN}"
   expect_error "the full Service name does not resolve"
-  expect_out "Server:" "the DNS server answered (this is not a timeout)"
 
   step D04 "CoreDNS itself"
   run "kubectl -n kube-system get pods -l k8s-app=kube-dns -o wide"
-  check "the CoreDNS pods are Ready" coredns_pods_ready
+  check "the CoreDNS pods are not Ready" coredns_pods_not_ready
   run "kubectl -n kube-system get endpointslices -l kubernetes.io/service-name=kube-dns"
-  check "the kube-dns Service has ready endpoints" kube_dns_has_endpoints
+  check "the kube-dns Service has no ready endpoints" kube_dns_no_ready_endpoints
 
-  step D05 "The CoreDNS configuration"
+  step D05 "The CoreDNS logs"
+  run --retry 10 "kubectl -n kube-system logs deployment/coredns --tail=5 | grep -i kubernets"
+  expect_out "kubernets" "the logs name the unknown directive"
+
+  step D06 "The CoreDNS configuration"
   run "kubectl -n kube-system get configmap coredns -o jsonpath='{.data.Corefile}'"
-  expect_out "kubernetes cluster\.locall " "the kubernetes plugin serves cluster.locall, not cluster.local"
+  expect_out "kubernets cluster\.local " "the Corefile says kubernets instead of kubernetes"
 }
 
 fix() {
   local fixed patch
-  step F01 "Fix the zone"
+  step F01 "Fix the typo"
   # Build the patch in files, so the transcript shows a short command.
   fixed="${RUN_DIR}/Corefile.fixed"
   patch="${RUN_DIR}/coredns-fix.json"
-  corefile | sed 's/kubernetes cluster\.locall /kubernetes cluster.local /' >"$fixed"
+  corefile | sed 's/kubernets cluster\.local /kubernetes cluster.local /' >"$fixed"
   printf '{"data":%s}' "$(kubectl create configmap coredns -n kube-system --from-file=Corefile="$fixed" --dry-run=client -o jsonpath='{.data}')" >"$patch"
   run "kubectl -n kube-system patch configmap coredns --type merge --patch-file ${patch}"
   expect_ok "ConfigMap patched"
-  check "the Corefile serves cluster.local again" corefile_has_original_zone
+  check "the Corefile says kubernetes again" corefile_has_original_zone
 
   step F02 "Restart CoreDNS"
   run "kubectl -n kube-system rollout restart deployment coredns"
@@ -135,7 +138,7 @@ fix() {
 clean() {
   step C01 "Clean environment"
   check_within 120 "namespace ${NS} is gone" namespace_gone
-  check "the Corefile serves cluster.local" corefile_has_original_zone
+  check "the Corefile is the original (kubernetes cluster.local)" corefile_has_original_zone
   check "CoreDNS has an available replica" coredns_available
   check "no injection records left on the control plane" no_records
 }
