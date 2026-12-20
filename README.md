@@ -145,6 +145,23 @@ Kubernetes v1.37.2, containerd 2.2.1, Flannel):
 scenarios with a `drill.sh` and `verify.sh --once` can be self-tested; the others are
 being added one by one.
 
+### Regression tests (scenario authors)
+
+`tests/run.sh` checks the failure handling of the scripts without a cluster: `kubectl` is
+replaced by a fake (`tests/mocks/kubectl`) that can simulate an unreachable API, a flaky
+namespace lookup, broken DNS or a script killed halfway. Each case in `tests/cases/` runs
+with its own `HOME` and state.
+
+```bash
+tests/run.sh            # all cases
+tests/run.sh coredns    # only cases whose name contains "coredns"
+```
+
+Current cases: interrupted CoreDNS injection, inject → reset → reset, reset with the API
+down, a failed namespace lookup during reset, a failed verify during reset (the namespace
+is kept so the next reset checks again), and an existing namespace that must never be
+adopted. Every failure-handling fix gets a case here.
+
 ### Exam terminal setup
 
 [setup/exam-shell.sh](setup/exam-shell.sh) adds only what you can also type by hand in
@@ -185,6 +202,8 @@ Create `scenarios/<name>/` (lowercase letters, digits and dashes) with:
 - `drill.sh` (needed for `scripts/selftest.sh`): the walkthrough as phases `symptom`,
   `diagnose`, `fix` and `clean`, using the helpers in `scripts/test/drill-lib.sh`. Its
   `verify.sh` must also accept `--once` (observe once, do not wait for recovery).
+- A regression case in `tests/cases/` for any failure handling the scenario adds (state
+  records, restore logic, ownership checks).
 - `target` (optional): a file containing `control-plane` for scenarios that break the
   control plane. Those call `require_control_plane_node` instead of `require_worker_node`,
   are run on the control-plane node, and get no node argument from `scripts/random.sh`.

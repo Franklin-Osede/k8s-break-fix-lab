@@ -6,7 +6,7 @@
 #     already fixed by hand back to the original, only the records are removed.
 #     If it was changed in some other way, it is left untouched with a warning.
 #   - Workload: if this scenario created the namespace, runs verify.sh, then
-#     deletes the namespace and waits for that.
+#     (only if it passed) deletes the namespace and waits for that.
 # Exit code: that of verify.sh when the namespace existed; otherwise 0, or 1 if
 # the Corefile was left in an unexpected state.
 # Usage: K8S_BREAK_FIX_LAB=1 ./reset.sh [node]   (default node: node01)
@@ -75,6 +75,13 @@ fi
 log "Checking name resolution:"
 rc=0
 "${SCRIPT_DIR}/verify.sh" "$NODE" || rc=$?
+
+# If verification failed, keep the namespace: the next reset must be able to
+# check again, instead of finding nothing and calling it recovered.
+if ((rc != 0)); then
+  log "Verification failed; namespace ${NS} kept so the next reset can check again."
+  exit "$rc"
+fi
 
 kubectl delete namespace "$NS" --wait=false >/dev/null
 kubectl wait --for=delete "namespace/${NS}" --timeout="${TIMEOUT}s" >/dev/null 2>&1 ||

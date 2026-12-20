@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""Fake kubectl for the regression tests. No cluster needed.
+
+State lives in $MOCK_STATE:
+  Corefile        the CoreDNS Corefile (data.Corefile of configmap kube-system/coredns)
+  ns              exists = namespace break-fix-app exists; content = its scenario label
+Environment switches:
+  API=down              every call fails like an unreachable API server
+  API_NS=down           only namespace lookups fail
+  DNS_ALWAYS_BROKEN=1   name resolution fails even with a correct Corefile
+  KILL_AFTER_PATCH=1    the caller is killed right after a ConfigMap patch
+  NS_CHECK=fail         only the plain "get namespace break-fix-app" check fails
+"""
+import json, os, re, signal, sys
+
+S = os.environ["MOCK_STATE"]
+CF, NS = os.path.join(S, "Corefile"), os.path.join(S, "ns")
+a = sys.argv[1:]
+j = " ".join(a)
+
+
+def out(text="", rc=0):
+    sys.stdout.write(text)
+    sys.exit(rc)
+
+
+def refused():
+    sys.stderr.write("The connection to the server was refused\n")
+    sys.exit(1)
+
+
+if "config current-context" in j:
+    out("kubernetes-admin@kubernetes\n")
+if os.environ.get("API") == "down":
+    refused()
+if os.environ.get("API_NS") == "down" and "namespace" in j and "create configmap" not in j:
+    refused()
+
+ns_exists = os.path.exists(NS)
+# NS_CHECK=fail: the plain existence check ("kubectl get namespace break-fix-app")
+# fails transiently, as in a flaky API; other namespace calls still work.
+if os.environ.get("NS_CHECK") == "fail" and a[:3] == ["get", "namespace", "break-fix-app"] and len(a) == 3:
+    refused()
+owner = open(NS).read() if ns_exists else ""
+dns_ok = (os.path.exists(CF) and "cluster.locall" not in open(CF).read()
+          and not os.environ.get("DNS_ALWAYS_BROKEN"))
+
+# nodes (lib.sh safety checks and other_worker_node)
+if "get nodes -l" in j and "!node-role" in j:
+    out("node02 True\n")
+if "get nodes -l" in j:
+    out("")
+if "component=kube-apiserver" in j:
+    out("")
+if a[:2] == ["get", "node"] and "Ready" in j:
+    out("True")
+if a[:2] == ["get", "node"]:
+    out("node/" + a[2] + "\n")
+
+# namespace break-fix-app
+if a[:2] == ["create", "-f"]:
+    doc = sys.stdin.read()
+    if "kind: Namespace" in doc:
+        if ns_exists:
+            sys.stderr.write('Error from server (AlreadyExists): namespaces "break-fix-app" already exists\n')
+            sys.exit(1)
+        m = re.search(r"k8s-break-fix-lab/scenario: (\S+)", doc)
+        open(NS, "w").write(m.group(1) if m else "")
+        out("namespace/break-fix-app created\n")
+    out("")
+if "get namespace" in j:
+    if not ns_exists:
+        out("", 0 if "--ignore-not-found" in j else 1)
+    if "{.metadata.name}" in j:
+        out("break-fix-app " + owner)
+    if "jsonpath" in j:
+        out(owner)
+    out("namespace/break-fix-app\n")
+if "delete namespace" in j:
+    if ns_exists:
+        os.remove(NS)
+    out("")
+if a and a[0] == "apply":
+    sys.stdin.read()
+    out("")
+
+# workload
+if "get pod client" in j:
+    out("pod/client\n", 0 if ns_exists else 1)
+if "exec client" in j:
+    if "nslookup" in j or "wget" in j:
+        if not dns_ok:
+            sys.stderr.write("wget: bad address 'web'\n")
+            sys.exit(1)
+        out("<title>Welcome to nginx!</title>\n")
+    out("")
+if "rollout" in j or (a and a[0] == "wait"):
+    out("")
+
+# CoreDNS
+if "get configmap coredns" in j:
+    out(open(CF).read())
+if a[:2] == ["create", "configmap"]:
+    f = [x for x in a if x.startswith("--from-file=")][0].split("=", 2)[2]
+    out(json.dumps({"Corefile": open(f).read()}))
+if "patch configmap coredns" in j:
+    patch = json.loads(a[a.index("-p") + 1])
+    open(CF, "w").write(patch["data"]["Corefile"])
+    if os.environ.get("KILL_AFTER_PATCH"):
+        os.kill(os.getppid(), signal.SIGKILL)
+    out("configmap/coredns patched\n")
+if "get deployment coredns" in j:
+    out("2")
+
+out("")
