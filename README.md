@@ -146,13 +146,13 @@ Kubernetes v1.37.2, containerd 2.2.1, Flannel):
 
 | Scenario | Self-test | Run |
 | --- | --- | --- |
-| kubelet-down | drill added, first run pending | |
+| kubelet-down | PASS, 14/14 stages, ~2m | 2026-12-20, `bfc2063` |
 | kubelet-misconfig | not yet (no `drill.sh`) | |
 | containerd-down | not yet (no `drill.sh`) | |
 | kube-apiserver-misconfig | not yet (no `drill.sh`) | |
-| cni-cross-node | PASS, 14/14 stages, 1m50s | 2026-12-20, `b11c0e9` |
-| service-no-endpoints | PASS, 14/14 stages, 1m00s | 2026-12-20, `09d45bc` |
-| coredns-broken | drill added, first run pending | |
+| cni-cross-node | PASS, 14/14 stages, ~1m50s | 2026-12-20, `bfc2063` |
+| service-no-endpoints | PASS, 14/14 stages, ~1m | 2026-12-20, `bfc2063` |
+| coredns-broken | PASS, 14/14 stages, ~1m40s | 2026-12-20, `0dc7231` |
 
 `drill.sh` contains the solution, so do not read it before practising a scenario. Only
 scenarios with a `drill.sh` and `verify.sh --once` can be self-tested; the others are
