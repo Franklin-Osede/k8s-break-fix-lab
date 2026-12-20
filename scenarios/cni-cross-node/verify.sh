@@ -128,6 +128,12 @@ while true; do
   fi
 
   if ((SECONDS >= deadline)); then
+    # A failed "kubectl exec" can also mean the API went away. Only report
+    # "not fixed" (exit 1) if the API still answers; otherwise it is an error.
+    if ! kubectl get --raw='/readyz' --request-timeout=5s >/dev/null 2>&1; then
+      printf 'ERROR: the API server stopped answering during the traffic check.\n' >&2
+      exit 2
+    fi
     printf 'NOT FIXED: pod traffic between %s and %s is broken (%s -> %s: %s, %s -> %s: %s).\n' \
       "$NODE" "$OTHER" "$NODE" "$OTHER" "$a_to_b" "$OTHER" "$NODE" "$b_to_a"
     exit 1
