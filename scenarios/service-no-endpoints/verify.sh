@@ -58,12 +58,20 @@ while true; do
   reach=fail
   kubectl -n "$NS" exec client -- wget -qO- -T 3 "http://web/" 2>/dev/null | grep -q 'Welcome to nginx' && reach=ok
 
-  ready="$(kubectl -n "$NS" get endpointslices -l kubernetes.io/service-name=web \
-    -o jsonpath='{range .items[*].endpoints[*]}{.conditions.ready}{"\n"}{end}' | grep -c '^true$' || true)"
+  # An API error is exit 2, never "0 endpoints" (which would read as not fixed).
+  if ! slices="$(kubectl -n "$NS" get endpointslices -l kubernetes.io/service-name=web \
+    -o jsonpath='{range .items[*].endpoints[*]}{.conditions.ready}{"\n"}{end}' 2>&1)"; then
+    printf 'ERROR: cannot read the EndpointSlices of web: %s\n' "$slices" >&2
+    exit 2
+  fi
+  ready="$(grep -c '^true$' <<<"$slices" || true)"
 
   durable=no
-  selector="$(map_lines service/web .spec.selector)"
-  template="$(map_lines deployment/web .spec.template.metadata.labels)"
+  if ! selector="$(map_lines service/web .spec.selector)" ||
+    ! template="$(map_lines deployment/web .spec.template.metadata.labels)"; then
+    printf 'ERROR: cannot read the web Service or Deployment.\n' >&2
+    exit 2
+  fi
   if [[ -n "$selector" ]] && ! grep -qvxF -f <(printf '%s\n' "$template") <<<"$selector"; then
     durable=yes
   fi

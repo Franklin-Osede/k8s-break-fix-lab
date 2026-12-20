@@ -15,24 +15,55 @@ NS="break-fix-app"
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/test/drill-lib.sh"
 
 # --- silent checks ------------------------------------------------------------
+# Every check returns 1 when kubectl fails, so an unreachable API is a FAIL,
+# never an empty "nothing found" PASS (see out_or_fail).
 all_nodes_ready() {
-  ! kubectl get nodes -o jsonpath='{range .items[*]}{.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}' | grep -vqx True
+  local o
+  o="$(out_or_fail kubectl get nodes -o jsonpath='{range .items[*]}{.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}')" || return 1
+  [[ -n "$o" ]] && ! grep -vqx True <<<"$o"
 }
-pod_on() { [[ "$(kubectl -n "$NS" get pod "$1" -o jsonpath='{.spec.nodeName} {.status.phase}')" == "$2 Running" ]]; }
+pod_on() {
+  local o
+  o="$(out_or_fail kubectl -n "$NS" get pod "$1" -o jsonpath='{.spec.nodeName} {.status.phase}')" || return 1
+  [[ "$o" == "$2 Running" ]]
+}
 web_pod_running_elsewhere() {
-  local n
-  n="$(kubectl -n "$NS" get pods -l app=web -o jsonpath='{.items[0].spec.nodeName} {.items[0].status.phase}')"
-  [[ "${n#* }" == Running && "${n%% *}" != "$NODE" ]]
+  local o
+  o="$(out_or_fail kubectl -n "$NS" get pods -l app=web -o jsonpath='{.items[0].spec.nodeName} {.items[0].status.phase}')" || return 1
+  [[ "${o#* }" == Running && "${o%% *}" != "$NODE" && -n "${o%% *}" ]]
 }
+# Prints the number of ready endpoints; returns 1 if the API does not answer.
 ready_endpoints() {
-  kubectl -n "$NS" get endpointslices -l kubernetes.io/service-name=web \
-    -o jsonpath='{range .items[*].endpoints[*]}{.conditions.ready}{"\n"}{end}' | grep -c '^true$' || true
+  local o
+  o="$(out_or_fail kubectl -n "$NS" get endpointslices -l kubernetes.io/service-name=web \
+    -o jsonpath='{range .items[*].endpoints[*]}{.conditions.ready}{"\n"}{end}')" || return 1
+  grep -c '^true$' <<<"$o" || true
 }
-no_ready_endpoints() { [[ "$(ready_endpoints)" -eq 0 ]]; }
-has_ready_endpoints() { [[ "$(ready_endpoints)" -gt 0 ]]; }
-selector_is() { [[ "$(kubectl -n "$NS" get svc web -o jsonpath='{.spec.selector}')" == "$1" ]]; }
-web_pod_label_is_web() { [[ "$(kubectl -n "$NS" get pods -l app=web -o name | wc -l)" -ge 1 ]]; }
-namespace_gone() { ! kubectl get namespace "$NS" >/dev/null 2>&1; }
+no_ready_endpoints() {
+  local n
+  n="$(ready_endpoints)" || return 1
+  [[ "$n" -eq 0 ]]
+}
+has_ready_endpoints() {
+  local n
+  n="$(ready_endpoints)" || return 1
+  [[ "$n" -gt 0 ]]
+}
+selector_is() {
+  local o
+  o="$(out_or_fail kubectl -n "$NS" get svc web -o jsonpath='{.spec.selector}')" || return 1
+  [[ "$o" == "$1" ]]
+}
+web_pod_label_is_web() {
+  local o
+  o="$(out_or_fail kubectl -n "$NS" get pods -l app=web -o name)" || return 1
+  [[ -n "$o" ]]
+}
+namespace_gone() {
+  local o
+  o="$(out_or_fail kubectl get namespace "$NS" --ignore-not-found -o name)" || return 1
+  [[ -z "$o" ]]
+}
 
 # --- phases ---------------------------------------------------------------------
 symptom() {
