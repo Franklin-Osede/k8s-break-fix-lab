@@ -45,8 +45,10 @@ kubectl -n kube-system get configmap coredns -o jsonpath='{.data.Corefile}' | gr
 
 # A record from an earlier run: refuse if that injection is still live,
 # otherwise it is stale (fixed by hand) and can go.
+# If the Corefile cannot be read, stop: never treat "could not look" as stale.
 if [[ -f "$SHA" ]]; then
-  [[ "$(corefile_sha)" == "$(cat "$SHA")" ]] && die "The CoreDNS change from an earlier injection is still live. Run ./reset.sh first."
+  live="$(corefile_sha)" || die "Cannot read the CoreDNS ConfigMap."
+  [[ "$live" == "$(cat "$SHA")" ]] && die "The CoreDNS change from an earlier injection is still live. Run ./reset.sh first."
   rm -f "$ORIG" "$BROKEN" "$SHA"
 fi
 
@@ -136,8 +138,10 @@ until client_reaches_web; do
 done
 log "Baseline OK: client on ${NODE} reaches http://web (pod on ${OTHER})."
 
-# 3. The break. Keep the exact original Corefile (and the checksum of the
-#    injected one) so reset.sh restores exactly this and nothing else.
+# 3. The break. Everything reset.sh needs is written to disk BEFORE the
+#    cluster changes: the exact original Corefile and the checksum of the
+#    broken one. If this script is interrupted at any point after the patch,
+#    reset.sh can still recognise the change and restore the original.
 mkdir -p "$DIR"
 chmod 700 "$DIR"
 kubectl -n kube-system get configmap coredns -o jsonpath='{.data.Corefile}' >"$ORIG" || fail "Could not save the Corefile."
@@ -145,9 +149,14 @@ sed 's/kubernetes cluster\.local /kubernetes cluster.locall /' "$ORIG" >"$BROKEN
 cmp -s "$ORIG" "$BROKEN" && fail "The Corefile edit did not apply."
 data="$(kubectl create configmap coredns -n kube-system --from-file=Corefile="$BROKEN" --dry-run=client -o jsonpath='{.data}')" ||
   fail "Could not build the ConfigMap patch."
+sha256sum <"$BROKEN" | awk '{print $1}' >"$SHA"
+
 kubectl -n kube-system patch configmap coredns --type merge -p "{\"data\":${data}}" >/dev/null ||
   fail "Could not patch the CoreDNS ConfigMap."
-corefile_sha >"$SHA"
+
+# The live Corefile must now be exactly the broken one we recorded.
+live="$(corefile_sha)" || fail "Cannot read the CoreDNS ConfigMap after the patch."
+[[ "$live" == "$(cat "$SHA")" ]] || fail "The live Corefile does not match the recorded change."
 
 # CoreDNS would reload on its own within a minute or two; a restart makes it
 # immediate and deterministic.
