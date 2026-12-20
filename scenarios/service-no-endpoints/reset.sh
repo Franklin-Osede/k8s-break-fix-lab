@@ -2,7 +2,7 @@
 # Restores the healthy state for the service-no-endpoints scenario.
 # Safe to run repeatedly. If the namespace belongs to this scenario: puts the
 # Service selector back ONLY if it is still exactly the injected value, runs
-# verify.sh, then deletes the namespace and waits for that. If the namespace is
+# verify.sh, then (only if it passed) deletes the namespace and waits for that. If the namespace is
 # not there, there is nothing to undo.
 # Exit code: that of verify.sh (0 healthy, 1 not healthy, 2 error), or 0 when
 # there was nothing to restore.
@@ -51,6 +51,13 @@ fi
 log "Checking the Service:"
 rc=0
 "${SCRIPT_DIR}/verify.sh" "$NODE" || rc=$?
+
+# If verification failed, keep the namespace: the next reset must be able to
+# check again, instead of finding nothing and calling it recovered.
+if ((rc != 0)); then
+  log "Verification failed; namespace ${NS} kept so the next reset can check again."
+  exit "$rc"
+fi
 
 # Remove the workload, so the next injection starts clean.
 kubectl delete namespace "$NS" --wait=false >/dev/null

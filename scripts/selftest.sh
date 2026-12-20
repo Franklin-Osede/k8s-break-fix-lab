@@ -11,7 +11,8 @@
 # Usage:  K8S_BREAK_FIX_LAB=1 scripts/selftest.sh <scenario> [node]
 # Env:    LAB_REVISION  revision to record (default: .lab-revision from sync.sh, else a checksum)
 # Output: ~/.k8s-break-fix/runs/<run-id>/report.md   (transcript.md, results.tsv)
-# Exit:   0 PASS | 1 FAIL | 2 could not start
+#         ~/.k8s-break-fix/runs/<scenario>-latest -> that run (only once its report exists)
+# Exit:   0 PASS | 1 FAIL | 2 could not start | 130 interrupted (report says FAIL)
 #
 # The scenario needs drill.sh and a verify.sh that supports --once.
 # shellcheck disable=SC2016  # backticks in printf formats are Markdown, not expansions
@@ -42,6 +43,11 @@ RUN_ID="${SCENARIO}-$(date -u +%Y%m%dT%H%M%SZ)"
 RUN_DIR="${STATE_DIR}/runs/${RUN_ID}"
 export RUN_DIR
 (umask 077 && mkdir -p "$RUN_DIR")
+# runs/<scenario>-latest points at the report of the LAST COMPLETED run of this
+# scenario. Remove it now: if this run dies before its report exists, reading
+# the link fails instead of silently returning an older report.
+LATEST="${STATE_DIR}/runs/${SCENARIO}-latest"
+rm -f "$LATEST"
 TRANSCRIPT="${RUN_DIR}/transcript.md"
 RESULTS="${RUN_DIR}/results.tsv"
 REPORT="${RUN_DIR}/report.md"
@@ -93,6 +99,48 @@ skip() {
 emergency_reset() {
   stage "Emergency reset" 0 "${DIR}/reset.sh" "${TARGET[@]}" || true
 }
+
+# --- Report ------------------------------------------------------------------
+write_report() {
+  local overall=PASS node_info tmp
+  grep -qE $'\t(FAIL|SKIPPED)\t' "$RESULTS" && overall=FAIL
+  node_info="$(kubectl get node "$NODE" -o jsonpath='{.status.nodeInfo.kubeletVersion} / {.status.nodeInfo.containerRuntimeVersion} / {.status.nodeInfo.osImage}' 2>/dev/null || echo unknown)"
+  # Written to a temporary file and renamed, so a half-written report can
+  # never exist under the real name.
+  tmp="${REPORT}.tmp"
+  {
+    printf '# Self-test report: %s\n\n' "$SCENARIO"
+    printf -- '- Result: **%s**\n' "$overall"
+    printf -- '- Scenario: %s\n' "$SCENARIO"
+    printf -- '- Run: %s\n' "$RUN_ID"
+    printf -- '- Revision: %s\n' "$REVISION"
+    printf -- '- Target node: %s\n' "$NODE"
+    printf -- '- Node: %s\n\n' "$node_info"
+    printf '| Stage | Result | Detail |\n| --- | --- | --- |\n'
+    while IFS=$'\t' read -r n r d; do printf '| %s | %s | %s |\n' "$n" "$r" "$d"; done <"$RESULTS"
+    printf '\n---\n\n# Transcript\n'
+    cat "$TRANSCRIPT"
+  } >"$tmp"
+  chmod 600 "$tmp"
+  mv -f "$tmp" "$REPORT"
+  ln -sfn "$RUN_DIR" "$LATEST"
+  OVERALL="$overall"
+}
+
+# Ctrl+C or a kill: record it, run an emergency reset, write a report that can
+# never say PASS, and stop. (A VM crash or kill -9 cannot be caught; the
+# persistent state file and each scenario's records cover that case.)
+on_interrupt() {
+  trap - INT TERM
+  printf '\n  %-28s INTERRUPTED, running emergency reset\n' "Self-test"
+  result "Interrupted" FAIL "signal received"
+  printf '\n## Interrupted\n\nSignal received; emergency reset follows.\n' >>"$TRANSCRIPT"
+  stage "Emergency reset" 0 "${DIR}/reset.sh" "${TARGET[@]}" || true
+  write_report
+  printf '\n  %-28s %s\n\nReport: %s\n' "OVERALL" "$OVERALL" "$REPORT"
+  exit 130
+}
+trap on_interrupt INT TERM
 
 printf 'Self-test %s (node %s)\n' "$SCENARIO" "$NODE"
 
@@ -147,24 +195,6 @@ else
 fi
 stage "Environment clean" 0 "${DIR}/drill.sh" clean "$NODE" || true
 
-# --- Report ------------------------------------------------------------------
-overall=PASS
-grep -qE $'\t(FAIL|SKIPPED)\t' "$RESULTS" && overall=FAIL
-
-node_info="$(kubectl get node "$NODE" -o jsonpath='{.status.nodeInfo.kubeletVersion} / {.status.nodeInfo.containerRuntimeVersion} / {.status.nodeInfo.osImage}' 2>/dev/null || echo unknown)"
-{
-  printf '# Self-test report: %s\n\n' "$SCENARIO"
-  printf -- '- Result: **%s**\n' "$overall"
-  printf -- '- Run: %s\n' "$RUN_ID"
-  printf -- '- Revision: %s\n' "$REVISION"
-  printf -- '- Target node: %s\n' "$NODE"
-  printf -- '- Node: %s\n\n' "$node_info"
-  printf '| Stage | Result | Detail |\n| --- | --- | --- |\n'
-  while IFS=$'\t' read -r n r d; do printf '| %s | %s | %s |\n' "$n" "$r" "$d"; done <"$RESULTS"
-  printf '\n---\n\n# Transcript\n'
-  cat "$TRANSCRIPT"
-} >"$REPORT"
-chmod 600 "$REPORT"
-
-printf '  %s\n  %-28s %s\n\nReport: %s\n' "----------------------------------------" "OVERALL" "$overall" "$REPORT"
-[[ "$overall" == PASS ]]
+write_report
+printf '  %s\n  %-28s %s\n\nReport: %s\n' "----------------------------------------" "OVERALL" "$OVERALL" "$REPORT"
+[[ "$OVERALL" == PASS ]]

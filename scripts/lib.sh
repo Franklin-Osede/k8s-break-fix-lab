@@ -97,6 +97,23 @@ require_control_plane_node() {
     die "Refusing to target '${node}': it is not the control-plane node."
 }
 
+# Creates the scenario's namespace, labelled as owned by the scenario, in one
+# exclusive operation: `kubectl create` fails if the namespace already exists
+# (or the API does not answer), so an existing namespace is never adopted and
+# a reset can never delete something the lab did not create.
+create_owned_namespace() {
+  local ns="$1" scenario="$2"
+  kubectl create -f - >/dev/null <<YAML
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ${ns}
+  labels:
+    app.kubernetes.io/part-of: k8s-break-fix-lab
+    k8s-break-fix-lab/scenario: ${scenario}
+YAML
+}
+
 # Prints the first Ready worker node other than the given one (empty if none).
 # Used by scenarios that need pods on two different nodes.
 other_worker_node() {

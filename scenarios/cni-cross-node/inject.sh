@@ -49,15 +49,9 @@ fail() {
 }
 
 # 1. The workload: web on the other worker, client on the target node.
+# The namespace first, exclusively: never adopt one that already exists.
+create_owned_namespace "$NS" "$SCENARIO" || fail "Could not create namespace ${NS} (it may already exist)."
 kubectl apply -f - >/dev/null <<YAML || fail "Could not create the workload."
-apiVersion: v1
-kind: Namespace
-metadata:
-  name: ${NS}
-  labels:
-    app.kubernetes.io/part-of: k8s-break-fix-lab
-    k8s-break-fix-lab/scenario: ${SCENARIO}
----
 apiVersion: apps/v1
 kind: Deployment
 metadata:
