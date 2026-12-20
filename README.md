@@ -82,7 +82,17 @@ scenarios/kubelet-down/verify.sh [node]   # exit 0 fixed, 1 not fixed, 2 error
 scenarios/kubelet-down/reset.sh [node]
 ```
 
-`verify.sh` waits up to `VERIFY_TIMEOUT` seconds (default 60) for the fix to take effect.
+`verify.sh` waits up to `VERIFY_TIMEOUT` seconds for the fix to take effect. The default
+depends on the scenario, from 60 to 180 seconds:
+
+| Scenario | Default `VERIFY_TIMEOUT` |
+| --- | --- |
+| kubelet-down, service-no-endpoints | 60 s |
+| kubelet-misconfig | 90 s |
+| containerd-down, cni-cross-node | 120 s (cni-cross-node also waits up to `VERIFY_POD_TIMEOUT`=180 s for its test pods) |
+| kube-apiserver-misconfig | 180 s |
+
+`verify.sh --once` (scenarios with a self-test) observes once and answers at once.
 
 ### Sync from the Mac
 
@@ -123,7 +133,7 @@ Kubernetes v1.37.2, containerd 2.2.1, Flannel):
 
 | Scenario | Self-test | Run |
 | --- | --- | --- |
-| kubelet-down | not yet (no `drill.sh`) | |
+| kubelet-down | drill added, first run pending | |
 | kubelet-misconfig | not yet (no `drill.sh`) | |
 | containerd-down | not yet (no `drill.sh`) | |
 | kube-apiserver-misconfig | not yet (no `drill.sh`) | |
@@ -180,6 +190,12 @@ Create `scenarios/<name>/` (lowercase letters, digits and dashes) with:
 Conventions: `set -euo pipefail`, comments, an optional target node argument (default
 `node01`), node-level actions over `ssh`. Make the scripts executable; `random.sh` picks up
 any folder with an executable `inject.sh`.
+
+## Author
+
+Built by Franklin Osede, platform and DevOps engineer.
+[LinkedIn](https://www.linkedin.com/in/franklinosede/) ·
+[GitHub](https://github.com/Franklin-Osede)
 
 ## License
 

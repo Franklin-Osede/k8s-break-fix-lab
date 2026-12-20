@@ -67,7 +67,9 @@ stage() {
   printf '\n## %s\n\n`%s`\n\n' "$name" "${*#"${LAB_ROOT}/"}" >>"$TRANSCRIPT"
   out="$("$@" 2>&1)" || rc=$?
   {
-    printf '```text\n%s\n```\n' "$out"
+    # Drills write their own steps to the transcript and print nothing, so
+    # only show a block when the command printed something.
+    [[ -n "$out" ]] && printf '```text\n%s\n```\n' "$out"
     printf 'exit: %s (expected %s), %ss\n' "$rc" "$want" "$((SECONDS - start))"
   } >>"$TRANSCRIPT"
   if [[ "$rc" == "$want" ]]; then
