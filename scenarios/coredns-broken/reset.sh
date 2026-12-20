@@ -29,6 +29,14 @@ ORIG="${DIR}/Corefile.orig"
 SHA="${DIR}/injected.sha256"
 
 corefile_sha() { kubectl -n kube-system get configmap coredns -o jsonpath='{.data.Corefile}' | sha256sum | awk '{print $1}'; }
+# Same, ignoring trailing newlines: a manual fix (kubectl edit, vim) may add or
+# drop the final newline, and that must still count as "back to the original".
+# The check for "still exactly the injected change" stays byte for byte.
+corefile_sha_trimmed() {
+  local c
+  c="$(kubectl -n kube-system get configmap coredns -o jsonpath='{.data.Corefile}')" || return 1
+  printf '%s' "$c" | sha256sum | awk '{print $1}'
+}
 
 # --- CoreDNS -----------------------------------------------------------------
 unexpected=0
@@ -44,7 +52,7 @@ if [[ -f "$ORIG" && -f "$SHA" ]]; then
       die "CoreDNS did not become ready after the restore."
     rm -f "$ORIG" "${DIR}/Corefile.injected" "$SHA"
     log "Original CoreDNS Corefile restored and CoreDNS restarted."
-  elif [[ "$live" == "$(sha256sum <"$ORIG" | awk '{print $1}')" ]]; then
+  elif [[ "$(corefile_sha_trimmed)" == "$(printf '%s' "$(cat "$ORIG")" | sha256sum | awk '{print $1}')" ]]; then
     rm -f "$ORIG" "${DIR}/Corefile.injected" "$SHA"
     log "The CoreDNS Corefile is already back to the original (fixed by hand)."
   else

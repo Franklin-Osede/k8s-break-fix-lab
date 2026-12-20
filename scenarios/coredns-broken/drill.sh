@@ -98,7 +98,10 @@ diagnose() {
   step D04 "CoreDNS itself"
   run "kubectl -n kube-system get pods -l k8s-app=kube-dns -o wide"
   check "the CoreDNS pods are not Ready" coredns_pods_not_ready
-  run "kubectl -n kube-system get endpointslices -l kubernetes.io/service-name=kube-dns"
+  # describe shows each address with its Ready condition; the plain list shows
+  # the pod IPs even when they are not ready.
+  run "kubectl -n kube-system describe endpointslices -l kubernetes.io/service-name=kube-dns | grep -E 'Addresses|Ready'"
+  expect_out "Ready: +false" "the kube-dns endpoints are not ready"
   check "the kube-dns Service has no ready endpoints" kube_dns_no_ready_endpoints
 
   step D05 "The CoreDNS logs"
@@ -116,7 +119,10 @@ fix() {
   # Build the patch in files, so the transcript shows a short command.
   fixed="${RUN_DIR}/Corefile.fixed"
   patch="${RUN_DIR}/coredns-fix.json"
-  corefile | sed 's/kubernets cluster\.local /kubernetes cluster.local /' >"$fixed"
+  # Straight to a file, byte for byte: $(...) would drop the final newline and
+  # the "fixed" Corefile would no longer match the original.
+  kubectl -n kube-system get configmap coredns -o jsonpath='{.data.Corefile}' >"${fixed}.raw"
+  sed 's/kubernets cluster\.local /kubernetes cluster.local /' "${fixed}.raw" >"$fixed"
   printf '{"data":%s}' "$(kubectl create configmap coredns -n kube-system --from-file=Corefile="$fixed" --dry-run=client -o jsonpath='{.data}')" >"$patch"
   run "kubectl -n kube-system patch configmap coredns --type merge --patch-file ${patch}"
   expect_ok "ConfigMap patched"
