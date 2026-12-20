@@ -1,0 +1,27 @@
+# coredns-broken
+
+## Symptom
+
+After injection, the pod `client` in the namespace `break-fix-app` cannot reach the
+Service `web` in the same namespace. Every node is `Ready` and every pod is `Running`.
+
+Task: from `client`, restore access to `http://web`.
+
+## Goal
+
+Make `http://web` answer from `client` again, by name, for every pod in the cluster.
+Do not delete the namespace, recreate pods with hard-coded IPs or host entries, or restore
+a snapshot.
+
+## Run
+
+```bash
+export K8S_BREAK_FIX_LAB=1
+./inject.sh [node]    # break it (client runs on [node], default node01)
+./verify.sh [node]    # check your fix (VERIFY_TIMEOUT=120 by default)
+./reset.sh [node]     # give up and restore the healthy state
+```
+
+Run the scripts on the control plane. `inject.sh` refuses to start while the namespace
+`break-fix-app` exists. After a manual fix and `scripts/random.sh check`, run
+`scripts/random.sh reset` (or `./reset.sh`) to remove it.

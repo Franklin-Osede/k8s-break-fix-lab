@@ -89,7 +89,7 @@ depends on the scenario, from 60 to 180 seconds:
 | --- | --- |
 | kubelet-down, service-no-endpoints | 60 s |
 | kubelet-misconfig | 90 s |
-| containerd-down, cni-cross-node | 120 s (cni-cross-node also waits up to `VERIFY_POD_TIMEOUT`=180 s for its test pods) |
+| containerd-down, cni-cross-node, coredns-broken | 120 s (cni-cross-node also waits up to `VERIFY_POD_TIMEOUT`=180 s for its test pods) |
 | kube-apiserver-misconfig | 180 s |
 
 `verify.sh --once` (scenarios with a self-test) observes once and answers at once.
@@ -139,6 +139,7 @@ Kubernetes v1.37.2, containerd 2.2.1, Flannel):
 | kube-apiserver-misconfig | not yet (no `drill.sh`) | |
 | cni-cross-node | PASS, 14/14 stages, 1m50s | 2026-12-20, `b11c0e9` |
 | service-no-endpoints | PASS, 14/14 stages, 1m00s | 2026-12-20, `09d45bc` |
+| coredns-broken | drill added, first run pending | |
 
 `drill.sh` contains the solution, so do not read it before practising a scenario. Only
 scenarios with a `drill.sh` and `verify.sh --once` can be self-tested; the others are
@@ -164,6 +165,7 @@ bash setup/exam-shell.sh && source ~/.bashrc
 | [kube-apiserver-misconfig](scenarios/kube-apiserver-misconfig/README.md) | `kubectl` cannot reach the API server. Control-plane scenario. |
 | [cni-cross-node](scenarios/cni-cross-node/README.md) | From `client` in `break-fix-app`, `http://web` does not answer. All nodes are `Ready`. |
 | [service-no-endpoints](scenarios/service-no-endpoints/README.md) | From `client` in `break-fix-app`, `http://web` does not answer. All nodes are `Ready`. |
+| [coredns-broken](scenarios/coredns-broken/README.md) | From `client` in `break-fix-app`, `http://web` does not answer. All nodes are `Ready`. |
 
 ## Adding a scenario
 

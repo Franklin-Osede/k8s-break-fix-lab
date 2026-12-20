@@ -1,0 +1,166 @@
+#!/usr/bin/env bash
+# Breaks cluster DNS for the coredns-broken scenario.
+# Deploys the shared client/web workload on two different workers, checks that
+# it works by name, then changes the CoreDNS configuration so cluster names no
+# longer resolve. CoreDNS keeps running; only its configuration is wrong.
+# Run it ON the control plane (it keeps a copy of the original Corefile there).
+# Usage: K8S_BREAK_FIX_LAB=1 ./inject.sh [node]   (default node: node01)
+# Env:   INJECT_TIMEOUT=<seconds>  how long to wait for each stage (default 120)
+set -euo pipefail
+
+SCENARIO="coredns-broken"
+NODE="${1:-node01}"
+TIMEOUT="${INJECT_TIMEOUT:-120}"
+NS="break-fix-app"
+
+# shellcheck source=SCRIPTDIR/../../scripts/lib.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/lib.sh"
+
+[[ "$TIMEOUT" =~ ^[0-9]+$ ]] || die "INJECT_TIMEOUT must be a whole number of seconds."
+
+DIR="${STATE_DIR}/${SCENARIO}"
+ORIG="${DIR}/Corefile.orig"
+BROKEN="${DIR}/Corefile.injected"
+SHA="${DIR}/injected.sha256"
+
+# Safety first: opt-in switch, right cluster, nothing pending, worker only.
+require_lab_switch
+require_lab_context
+require_no_active_injection
+require_worker_node "$NODE"
+require_node_ready "$NODE"
+
+OTHER="$(other_worker_node "$NODE")"
+[[ -n "$OTHER" ]] || die "No other Ready worker node found; this scenario needs two workers."
+require_worker_node "$OTHER"
+
+if kubectl get namespace "$NS" >/dev/null 2>&1; then
+  die "Namespace ${NS} already exists (from an earlier run). Run 'scripts/random.sh reset' or that scenario's reset.sh first."
+fi
+
+corefile_sha() { kubectl -n kube-system get configmap coredns -o jsonpath='{.data.Corefile}' | sha256sum | awk '{print $1}'; }
+
+kubectl -n kube-system get configmap coredns -o jsonpath='{.data.Corefile}' | grep -q 'kubernetes cluster\.local ' ||
+  die "The CoreDNS Corefile has no 'kubernetes cluster.local' block; refusing to inject."
+
+# A record from an earlier run: refuse if that injection is still live,
+# otherwise it is stale (fixed by hand) and can go.
+if [[ -f "$SHA" ]]; then
+  [[ "$(corefile_sha)" == "$(cat "$SHA")" ]] && die "The CoreDNS change from an earlier injection is still live. Run ./reset.sh first."
+  rm -f "$ORIG" "$BROKEN" "$SHA"
+fi
+
+state_write "$SCENARIO" "$NODE" injecting
+
+fail() {
+  state_write "$SCENARIO" "$NODE" failed
+  die "$* Run ./reset.sh ${NODE} to restore."
+}
+
+# 1. The workload: same shape as the other scenarios of this family.
+kubectl apply -f - >/dev/null <<YAML || fail "Could not create the workload."
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ${NS}
+  labels:
+    app.kubernetes.io/part-of: k8s-break-fix-lab
+    k8s-break-fix-lab/scenario: ${SCENARIO}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: ${NS}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: web
+  template:
+    metadata:
+      labels:
+        app: web
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: ${OTHER}
+      containers:
+      - name: nginx
+        image: nginx:1.27-alpine
+        ports:
+        - containerPort: 80
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+  namespace: ${NS}
+spec:
+  selector:
+    app: web
+  ports:
+  - port: 80
+    targetPort: 80
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: client
+  namespace: ${NS}
+  labels:
+    app: client
+spec:
+  nodeName: ${NODE}
+  terminationGracePeriodSeconds: 0
+  containers:
+  - name: busybox
+    image: busybox:1.36
+    command: ["sh", "-c", "while true; do sleep 3600; done"]
+YAML
+
+log "Waiting up to ${TIMEOUT}s for the workload to start (web on ${OTHER}, client on ${NODE})."
+kubectl -n "$NS" rollout status deployment/web --timeout="${TIMEOUT}s" >/dev/null 2>&1 ||
+  fail "The web Deployment did not become ready."
+kubectl -n "$NS" wait pod client --for=condition=Ready --timeout="${TIMEOUT}s" >/dev/null 2>&1 ||
+  fail "The client pod did not become ready."
+
+client_reaches_web() {
+  kubectl -n "$NS" exec client -- wget -qO- -T 3 "http://web/" 2>/dev/null | grep -q 'Welcome to nginx'
+}
+
+# 2. Baseline: the name must work BEFORE we break DNS.
+deadline=$((SECONDS + TIMEOUT))
+until client_reaches_web; do
+  ((SECONDS < deadline)) || fail "The client cannot reach http://web even before the injection."
+  sleep 3
+done
+log "Baseline OK: client on ${NODE} reaches http://web (pod on ${OTHER})."
+
+# 3. The break. Keep the exact original Corefile (and the checksum of the
+#    injected one) so reset.sh restores exactly this and nothing else.
+mkdir -p "$DIR"
+chmod 700 "$DIR"
+kubectl -n kube-system get configmap coredns -o jsonpath='{.data.Corefile}' >"$ORIG" || fail "Could not save the Corefile."
+sed 's/kubernetes cluster\.local /kubernetes cluster.locall /' "$ORIG" >"$BROKEN"
+cmp -s "$ORIG" "$BROKEN" && fail "The Corefile edit did not apply."
+data="$(kubectl create configmap coredns -n kube-system --from-file=Corefile="$BROKEN" --dry-run=client -o jsonpath='{.data}')" ||
+  fail "Could not build the ConfigMap patch."
+kubectl -n kube-system patch configmap coredns --type merge -p "{\"data\":${data}}" >/dev/null ||
+  fail "Could not patch the CoreDNS ConfigMap."
+corefile_sha >"$SHA"
+
+# CoreDNS would reload on its own within a minute or two; a restart makes it
+# immediate and deterministic.
+kubectl -n kube-system rollout restart deployment/coredns >/dev/null || fail "Could not restart CoreDNS."
+kubectl -n kube-system rollout status deployment/coredns --timeout="${TIMEOUT}s" >/dev/null 2>&1 ||
+  fail "CoreDNS did not become ready after the change."
+
+# 4. Only mark the scenario active once the name really fails.
+deadline=$((SECONDS + TIMEOUT))
+while client_reaches_web; do
+  ((SECONDS < deadline)) || fail "CoreDNS was changed, but the client still reaches http://web by name."
+  sleep 3
+done
+
+state_write "$SCENARIO" "$NODE" active
+log "Injection complete: CoreDNS no longer serves the cluster.local zone."
