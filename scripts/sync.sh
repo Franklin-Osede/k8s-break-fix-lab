@@ -2,17 +2,21 @@
 # Copies this repository from the Mac into the control-plane VM, reproducibly.
 # Run it ON THE MAC, from anywhere inside the repo. Works with macOS bash 3.2.
 #
-# Steps:
-#   1. Pack only the files git tracks (no stale or untracked files), with the
-#      working-tree content, so uncommitted edits are tested too.
-#   2. Take the lab lock in the VM; refuse if inject/reset/selftest holds it.
-#   3. Unpack into a fresh staging folder in the VM and validate it
-#      (bash -n on every script, required files present).
-#   4. Only then swap it in. The previous copy is kept as <dir>.prev.
-#   5. Record the revision in <dir>/.lab-revision (read by selftest.sh).
+# One pipeline, no shared temporary file:
+#   Mac:  pack the files git tracks (working-tree content, no macOS metadata)
+#    |
+#   VM:   1. take the lab lock (refuse if inject/reset/selftest holds it)
+#         2. unpack the stream into a unique staging folder next to the lab
+#         3. validate it: complete archive, bash -n on every script, required
+#            files present and executable
+#         4. only then swap it in; the previous copy is kept as <dir>.prev
+#         5. record branch and revision in <dir>/.lab-revision (for selftest.sh)
+#   Any failure before step 4 removes the staging folder and leaves the
+#   current copy untouched.
 #
 # Usage: scripts/sync.sh [vm]        (default vm: controlplane)
 # Env:   LAB_DIR  path in the VM     (default: /home/ubuntu/k8s-break-fix-lab)
+# Exit:  0 synced | 2 error (nothing changed in the VM unless stated)
 set -euo pipefail
 
 VM="${1:-controlplane}"
@@ -36,65 +40,74 @@ if [[ -n "$(git status --porcelain --untracked-files=no)" ]]; then
   revision="${revision}-dirty"
   log "Uncommitted changes in tracked files are included (revision ${revision})."
 fi
+nfiles="$(git ls-files | wc -l | tr -d ' ')"
 
-tmp_tar="/tmp/k8s-break-fix-lab-sync.tar"
-
-# 1. Pack tracked files only; no macOS metadata.
-log "Packing $(git ls-files | wc -l | tr -d ' ') tracked files from ${branch} @ ${revision}."
-git ls-files -z | COPYFILE_DISABLE=1 tar --null --no-xattrs -T - -cf - |
-  multipass exec "$VM" -- bash -c "cat > ${tmp_tar}" ||
-  die "Could not copy the archive into ${VM}."
-
-# 2-5. In the VM: lock check, staged unpack, validation, swap.
-# Remote exit codes: 3 lock held | 4 validation failed | 5 swap failed.
-rc=0
-multipass exec "$VM" -- bash -s -- "$LAB_DIR" "$tmp_tar" "$branch" "$revision" <<'REMOTE' || rc=$?
+# The VM side. Reads the archive from stdin.
+# Exit codes: 3 lock held | 4 validation failed | 5 swap failed | 6 bad archive.
+read -r -d '' REMOTE <<'EOF' || true
 set -euo pipefail
-lab_dir="$1" tar_file="$2" branch="$3" revision="$4"
-stage="${lab_dir}.new"
+lab_dir="$1" branch="$2" revision="$3" expected="$4"
 lock="$HOME/.k8s-break-fix/lock"
 
-# Hold the lab lock for the whole swap, so no inject/reset/selftest can start
-# halfway through it.
+# 1. Lock first, before reading anything, and hold it until the swap is done.
 mkdir -p "$(dirname "$lock")"
 chmod 700 "$(dirname "$lock")"
 exec 9>"$lock"
-if ! flock -n 9; then
-  echo "A lab operation is running (lock held); not syncing." >&2
-  exit 3
-fi
+flock -n 9 || { echo "A lab operation is running (lock held); not syncing." >&2; exit 3; }
 
-rm -rf "$stage"
-mkdir -p "$stage"
-tar -xf "$tar_file" -C "$stage"
-rm -f "$tar_file"
+# 2. Unique staging folder on the same filesystem (so the swap is a rename).
+stage="$(mktemp -d "${lab_dir}.new.XXXXXX")"
+swapped=0
+cleanup() { if ((swapped == 0)); then rm -rf "$stage"; fi; }
+trap cleanup EXIT
 
-# Validate before touching the current copy.
+tar -xf - -C "$stage" || { echo "Incomplete or corrupt archive." >&2; exit 6; }
+
+# 3. Validate before touching the current copy.
 fails=0
+got="$(find "$stage" -type f | wc -l)"
+if [[ "$got" != "$expected" ]]; then
+  echo "archive has ${got} files, expected ${expected}" >&2
+  fails=$((fails + 1))
+fi
 while IFS= read -r -d '' f; do
   bash -n "$f" 2>/dev/null || { echo "syntax error: ${f#"$stage"/}" >&2; fails=$((fails + 1)); }
 done < <(find "$stage" -name '*.sh' -print0)
-for need in scripts/lib.sh scripts/random.sh README.md; do
+for need in scripts/lib.sh scripts/random.sh scripts/selftest.sh scripts/test/drill-lib.sh README.md; do
   [[ -f "$stage/$need" ]] || { echo "missing: $need" >&2; fails=$((fails + 1)); }
 done
+while IFS= read -r -d '' f; do
+  [[ -x "$f" ]] || { echo "not executable: ${f#"$stage"/}" >&2; fails=$((fails + 1)); }
+done < <(find "$stage/scripts" -maxdepth 1 -name '*.sh' ! -name lib.sh -print0
+         find "$stage/scenarios" -mindepth 2 -maxdepth 2 \( -name inject.sh -o -name verify.sh -o -name reset.sh -o -name drill.sh \) -print0)
 if ((fails > 0)); then
-  echo "Validation failed; the current copy in ${lab_dir} is unchanged." >&2
+  echo "Validation failed (${fails} problem(s)); ${lab_dir} is unchanged." >&2
   exit 4
 fi
 printf 'branch=%s\nrevision=%s\nsynced=%s\n' "$branch" "$revision" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$stage/.lab-revision"
 
-# Swap: keep one previous copy for rollback.
+# 4. Swap. Keep one previous copy; put it back if the final rename fails.
 rm -rf "${lab_dir}.prev"
 if [[ -d "$lab_dir" ]]; then
   mv "$lab_dir" "${lab_dir}.prev" || exit 5
 fi
-mv "$stage" "$lab_dir" || { [[ -d "${lab_dir}.prev" ]] && mv "${lab_dir}.prev" "$lab_dir"; exit 5; }
-echo "$(find "$lab_dir" -type f | wc -l) files in ${lab_dir} (${branch} @ ${revision}); previous copy in ${lab_dir}.prev"
-REMOTE
+if ! mv "$stage" "$lab_dir"; then
+  [[ -d "${lab_dir}.prev" ]] && mv "${lab_dir}.prev" "$lab_dir"
+  exit 5
+fi
+swapped=1
+echo "${got} files in ${lab_dir} (${branch} @ ${revision}); previous copy in ${lab_dir}.prev"
+EOF
+
+log "Syncing ${nfiles} tracked files from ${branch} @ ${revision} into ${VM}:${LAB_DIR}."
+rc=0
+git ls-files -z | COPYFILE_DISABLE=1 tar --null --no-xattrs -T - -cf - |
+  multipass exec "$VM" -- bash -c "$REMOTE" sync "$LAB_DIR" "$branch" "$revision" "$nfiles" || rc=$?
 
 case "$rc" in
   0) log "Done." ;;
   3) die "A lab operation is running in ${VM}. Wait for it to finish, then sync again." ;;
   4) die "The new copy failed validation; the VM copy was left unchanged." ;;
-  *) die "Sync failed in ${VM} (exit ${rc}). Check ${LAB_DIR} and ${LAB_DIR}.prev." ;;
+  6) die "The archive did not arrive complete; the VM copy was left unchanged." ;;
+  *) die "Sync failed (exit ${rc}). Check ${VM}:${LAB_DIR} and ${LAB_DIR}.prev." ;;
 esac
