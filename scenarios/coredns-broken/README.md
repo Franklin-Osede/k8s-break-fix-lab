@@ -3,7 +3,8 @@
 ## Symptom
 
 After injection, the pod `client` in the namespace `break-fix-app` cannot reach the
-Service `web` in the same namespace. Every node is `Ready` and every pod is `Running`.
+Service `web` in the same namespace. Every node is `Ready`, and the `client` and `web` pods
+are `Running`.
 
 Task: from `client`, restore access to `http://web`.
 

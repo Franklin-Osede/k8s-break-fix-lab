@@ -5,9 +5,10 @@
 # for "kubernetes") and replaces the CoreDNS pods: the new pods cannot parse
 # the Corefile and crash, so the kube-dns Service has no endpoints and names
 # fail inside the cluster. Nothing leaves the cluster, so the symptom does not
-# depend on the DNS of the host network (an earlier design, a wrong zone name,
-# let cluster names leak to upstream DNS, which answered differently on each
-# network).
+# depend on the DNS of the host network. (An earlier design changed the zone
+# name instead. On the reference cluster, "web" then resolved to 127.0.0.1;
+# the suspected, unconfirmed cause is that CoreDNS forwarded cluster names to
+# upstream DNS, which answers differently on each network.)
 # Run it ON the control plane (it keeps a copy of the original Corefile there).
 # Usage: K8S_BREAK_FIX_LAB=1 ./inject.sh [node]   (default node: node01)
 # Env:   INJECT_TIMEOUT=<seconds>  how long to wait for each stage (default 120)
@@ -162,6 +163,29 @@ live="$(corefile_sha)" || fail "Cannot read the CoreDNS ConfigMap after the patc
 # the new pods fail to parse it and crash.
 kubectl -n kube-system delete pod -l k8s-app=kube-dns --wait=false >/dev/null ||
   fail "Could not replace the CoreDNS pods."
+
+# Confirm the break itself, not only its symptom: no ready endpoints behind
+# kube-dns AND a replacement CoreDNS pod that has already crashed. Otherwise
+# the client could fail briefly while pods are being replaced, and the scenario
+# would be marked active before the bad Corefile was ever loaded.
+dns_endpoints_gone() {
+  local o
+  o="$(kubectl -n kube-system get endpointslices -l kubernetes.io/service-name=kube-dns \
+    -o jsonpath='{range .items[*].endpoints[*]}{.conditions.ready}{"\n"}{end}')" || return 1
+  ! grep -q '^true$' <<<"$o"
+}
+coredns_crashed() {
+  local o
+  o="$(kubectl -n kube-system get pods -l k8s-app=kube-dns \
+    -o jsonpath='{range .items[*]}{.status.containerStatuses[0].restartCount}{"\n"}{end}')" || return 1
+  grep -qE '^[1-9][0-9]*$' <<<"$o"
+}
+deadline=$((SECONDS + TIMEOUT))
+until dns_endpoints_gone && coredns_crashed; do
+  ((SECONDS < deadline)) || fail "CoreDNS did not start crashing on the broken Corefile within ${TIMEOUT}s."
+  sleep 3
+done
+log "CoreDNS is crashing on the broken Corefile and kube-dns has no ready endpoints."
 
 # 4. Only mark the scenario active once the name really fails.
 deadline=$((SECONDS + TIMEOUT))

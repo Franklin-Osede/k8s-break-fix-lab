@@ -10,6 +10,7 @@ Environment switches:
   DNS_ALWAYS_BROKEN=1   name resolution fails even with a correct Corefile
   KILL_AFTER_PATCH=1    the caller is killed right after a ConfigMap patch
   NS_CHECK=fail         only the plain "get namespace break-fix-app" check fails
+  COREDNS_NEVER_CRASHES=1  names fail, but no CoreDNS pod ever restarts
 """
 import json, os, re, signal, sys
 
@@ -114,6 +115,11 @@ if "patch configmap coredns" in j:
     if os.environ.get("KILL_AFTER_PATCH"):
         os.kill(os.getppid(), signal.SIGKILL)
     out("configmap/coredns patched\n")
+if "k8s-app=kube-dns" in j and "restartCount" in j:
+    crashed = not dns_ok and not os.environ.get("COREDNS_NEVER_CRASHES")
+    out("2\n2\n" if crashed else "0\n0\n")
+if "service-name=kube-dns" in j:
+    out("" if not dns_ok else "true\ntrue\n")
 if "get deployment coredns" in j:
     out("2")
 
