@@ -59,7 +59,9 @@ no_injected_rule() {
 }
 no_record_on_node() {
   local o
-  o="$(out_or_fail lab_on_node "$NODE" "if sudo -n test -e /var/lib/k8s-break-fix/cni-cross-node/port; then echo present; else echo absent; fi")" || return 1
+  # The whole test runs under sudo: if sudo fails, nothing is printed and the
+  # check fails, instead of falling into the "absent" branch.
+  o="$(out_or_fail lab_on_node "$NODE" "sudo -n sh -c 'if [ -e /var/lib/k8s-break-fix/cni-cross-node/port ]; then echo present; else echo absent; fi'")" || return 1
   [[ "$o" == absent ]]
 }
 namespace_gone() {

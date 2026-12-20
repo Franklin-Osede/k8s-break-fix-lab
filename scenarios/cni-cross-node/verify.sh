@@ -134,6 +134,14 @@ while true; do
       printf 'ERROR: the API server stopped answering during the traffic check.\n' >&2
       exit 2
     fi
+    # /readyz is not enough: kubectl exec itself must work (permissions, kubelet).
+    # A local command in each pod proves it without touching the pod network.
+    for p in "$POD_A" "$POD_B"; do
+      if ! kubectl exec "$p" -n "$NS" -- true >/dev/null 2>&1; then
+        printf 'ERROR: kubectl exec into %s fails, so the traffic check proves nothing.\n' "$p" >&2
+        exit 2
+      fi
+    done
     printf 'NOT FIXED: pod traffic between %s and %s is broken (%s -> %s: %s, %s -> %s: %s).\n' \
       "$NODE" "$OTHER" "$NODE" "$OTHER" "$a_to_b" "$OTHER" "$NODE" "$b_to_a"
     exit 1
