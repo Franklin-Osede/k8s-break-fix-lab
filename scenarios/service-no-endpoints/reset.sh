@@ -22,9 +22,13 @@ source "${SCRIPT_DIR}/../../scripts/lib.sh"
 require_lab_switch
 require_lab_context
 
-owner="$(kubectl get namespace "$NS" -o jsonpath='{.metadata.labels.k8s-break-fix-lab/scenario}' 2>/dev/null || true)"
+# A failed lookup is an error, never "no namespace, nothing to restore".
+ns_info="$(kubectl get namespace "$NS" --ignore-not-found -o jsonpath='{.metadata.name} {.metadata.labels.k8s-break-fix-lab/scenario}')" ||
+  die "Cannot read namespace ${NS} (is the API server reachable?); state not changed."
+owner="${ns_info#* }"
+[[ -n "$ns_info" ]] || owner=""
 if [[ "$owner" != "$SCENARIO" ]]; then
-  if kubectl get namespace "$NS" >/dev/null 2>&1; then
+  if [[ -n "$ns_info" ]]; then
     log "Namespace ${NS} exists but was not created by ${SCENARIO} (label: '${owner:-none}'); left untouched."
   else
     log "Nothing to restore: namespace ${NS} does not exist."
