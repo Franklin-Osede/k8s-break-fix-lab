@@ -71,8 +71,8 @@ scripts/random.sh reveal     # show the recorded scenario and status
 scripts/random.sh reset      # restore the healthy state
 ```
 
-With only one scenario, blind mode is not really blind yet. It becomes useful as more
-scenarios are added.
+Several scenarios share an opening symptom (a worker `NotReady`, or `client` cannot
+reach `http://web`), so the symptom alone does not tell you which one is active.
 
 ### A specific scenario
 
@@ -117,6 +117,18 @@ walkthrough, in order, with step IDs (S symptom, D diagnosis, F fix, C clean) an
 on the evidence each step must show. The report, with every command and its real output,
 is written to `~/.k8s-break-fix/runs/<run-id>/report.md`. Exit code: `0` PASS, `1` FAIL,
 `2` could not start.
+
+Latest self-test results on the reference cluster (3 multipass VMs, Ubuntu 24.04,
+Kubernetes v1.37.2, containerd 2.2.1, Flannel):
+
+| Scenario | Self-test | Run |
+| --- | --- | --- |
+| kubelet-down | not yet (no `drill.sh`) | |
+| kubelet-misconfig | not yet (no `drill.sh`) | |
+| containerd-down | not yet (no `drill.sh`) | |
+| kube-apiserver-misconfig | not yet (no `drill.sh`) | |
+| cni-cross-node | PASS, 14/14 stages, 1m50s | 2026-12-20, `b11c0e9` |
+| service-no-endpoints | PASS, 14/14 stages, 1m00s | 2026-12-20, `09d45bc` |
 
 `drill.sh` contains the solution, so do not read it before practising a scenario. Only
 scenarios with a `drill.sh` and `verify.sh --once` can be self-tested; the others are
