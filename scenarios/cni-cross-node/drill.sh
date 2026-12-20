@@ -104,7 +104,7 @@ diagnose() {
   run --on "$NODE" "curl -s -m 3 http://${web_ip}"
   expect_error "the request from ${NODE} to the web pod times out"
   run --on "$NODE" "sudo iptables -vnL INPUT --line-numbers | head -4"
-  check "the DROP counter went up (was ${PKTS_BEFORE})" counter_went_up
+  check "the DROP counter went up (was ${PKTS_BEFORE}); supporting evidence only, background VXLAN traffic also counts" counter_went_up
   save_var WEB_IP "$web_ip"
 }
 
@@ -116,7 +116,7 @@ fix() {
   run --on "$NODE" "sudo iptables -vnL INPUT --line-numbers | head -4"
   expect_no_out "dpt:${VXLAN_PORT}" "no rule for UDP ${VXLAN_PORT} left"
   run --on "$NODE" --retry 3 "curl -s -m 3 http://${WEB_IP} | grep title"
-  expect_out "Welcome to nginx" "${NODE} reaches the web pod"
+  expect_out "Welcome to nginx" "${NODE} reaches the web pod once the rule is gone (this proves the rule was the cause)"
 
   step F02 "Verify from the pod"
   run --retry 3 "kubectl -n $NS exec client -- wget -qO- -T 3 ${WEB_IP} | grep title"

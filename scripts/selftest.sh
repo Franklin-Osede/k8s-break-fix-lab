@@ -9,7 +9,7 @@
 # skipped and an emergency reset runs. A failed clean check fails the run.
 #
 # Usage:  K8S_BREAK_FIX_LAB=1 scripts/selftest.sh <scenario> [node]
-# Env:    LAB_REVISION  git revision to record (default: checksum of the files)
+# Env:    LAB_REVISION  revision to record (default: .lab-revision from sync.sh, else a checksum)
 # Output: ~/.k8s-break-fix/runs/<run-id>/report.md   (transcript.md, results.tsv)
 # Exit:   0 PASS | 1 FAIL | 2 could not start
 #
@@ -48,7 +48,14 @@ REPORT="${RUN_DIR}/report.md"
 : >"$TRANSCRIPT"
 : >"$RESULTS"
 
-REVISION="${LAB_REVISION:-files-sha256:$(cd "$LAB_ROOT" && find "scenarios/${SCENARIO}" scripts -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-12)}"
+# Revision: LAB_REVISION, else what scripts/sync.sh recorded, else a checksum.
+REVISION="${LAB_REVISION:-}"
+if [[ -z "$REVISION" && -f "${LAB_ROOT}/.lab-revision" ]]; then
+  REVISION="$(sed -n 's/^branch=//p' "${LAB_ROOT}/.lab-revision") @ $(sed -n 's/^revision=//p' "${LAB_ROOT}/.lab-revision")"
+fi
+if [[ -z "$REVISION" ]]; then
+  REVISION="files-sha256:$(cd "$LAB_ROOT" && find "scenarios/${SCENARIO}" scripts -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-12)"
+fi
 
 result() { printf '%s\t%s\t%s\n' "$1" "$2" "${3:-}" >>"$RESULTS"; }
 

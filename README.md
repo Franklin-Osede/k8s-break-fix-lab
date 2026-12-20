@@ -84,6 +84,17 @@ scenarios/kubelet-down/reset.sh [node]
 
 `verify.sh` waits up to `VERIFY_TIMEOUT` seconds (default 60) for the fix to take effect.
 
+### Sync from the Mac
+
+[scripts/sync.sh](scripts/sync.sh) copies the repository into the control-plane VM
+reproducibly: only files tracked by git, unpacked into a fresh folder, validated
+(`bash -n`, required files), and only then swapped in. The previous copy is kept as
+`~/k8s-break-fix-lab.prev`. It refuses to run while a lab operation holds the lab lock.
+
+```bash
+scripts/sync.sh        # on the Mac, from the repo
+```
+
 ### Self-test (scenario authors)
 
 `scripts/selftest.sh` is an acceptance test for one scenario. Run it on the control plane,
