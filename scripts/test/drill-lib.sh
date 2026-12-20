@@ -71,6 +71,19 @@ expect_error() { if ((LAST_RC != 0)); then pass "${1:-command failed as expected
 expect_out() { if grep -Eq -- "$1" <<<"$LAST_OUT"; then pass "${2:-output matches /$1/}"; else fail "${2:-output matches /$1/}"; fi; }
 expect_no_out() { if grep -Eq -- "$1" <<<"$LAST_OUT"; then fail "${2:-output does not match /$1/}"; else pass "${2:-output does not match /$1/}"; fi; }
 
+# Rule for silent checks: "I could not look" must never pass as "nothing there".
+# A negative check (gone, empty, zero, no rule) must first prove that the API or
+# the node answered. Capture output with out_or_fail and return 1 if it fails:
+#   o="$(out_or_fail kubectl get ns "$NS" --ignore-not-found -o name)" || return 1
+#   [[ -z "$o" ]]
+# out_or_fail prints the command's stdout and returns its exit code.
+out_or_fail() {
+  local o rc=0
+  o="$("$@" 2>/dev/null)" || rc=$?
+  printf '%s' "$o"
+  return "$rc"
+}
+
 # Silent check, not shown in the video. Usage: check "description" command...
 # The command runs in this shell (functions and variables available).
 check() {

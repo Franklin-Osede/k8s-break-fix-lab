@@ -15,33 +15,63 @@ NS="break-fix-app"
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/test/drill-lib.sh"
 
 # --- silent checks ------------------------------------------------------------
+# Every check returns 1 when kubectl or ssh fails, so an unreachable API or node
+# is a FAIL, never an empty "nothing found" PASS (see out_or_fail).
 all_nodes_ready() {
-  ! kubectl get nodes -o jsonpath='{range .items[*]}{.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}' | grep -vqx True
+  local o
+  o="$(out_or_fail kubectl get nodes -o jsonpath='{range .items[*]}{.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}')" || return 1
+  [[ -n "$o" ]] && ! grep -vqx True <<<"$o"
 }
-pod_on() { [[ "$(kubectl -n "$NS" get pod "$1" -o jsonpath='{.spec.nodeName} {.status.phase}')" == "$2 Running" ]]; }
+pod_on() {
+  local o
+  o="$(out_or_fail kubectl -n "$NS" get pod "$1" -o jsonpath='{.spec.nodeName} {.status.phase}')" || return 1
+  [[ "$o" == "$2 Running" ]]
+}
 web_pod_running_elsewhere() {
-  local n
-  n="$(kubectl -n "$NS" get pods -l app=web -o jsonpath='{.items[0].spec.nodeName} {.items[0].status.phase}')"
-  [[ "${n#* }" == Running && "${n%% *}" != "$NODE" ]]
+  local o
+  o="$(out_or_fail kubectl -n "$NS" get pods -l app=web -o jsonpath='{.items[0].spec.nodeName} {.items[0].status.phase}')" || return 1
+  [[ "${o#* }" == Running && "${o%% *}" != "$NODE" && -n "${o%% *}" ]]
 }
 flannel_all_running() {
-  ! kubectl -n kube-flannel get pods -o jsonpath='{range .items[*]}{.status.phase}{"\n"}{end}' | grep -vqx Running
+  local o
+  o="$(out_or_fail kubectl -n kube-flannel get pods -o jsonpath='{range .items[*]}{.status.phase}{"\n"}{end}')" || return 1
+  [[ -n "$o" ]] && ! grep -vqx Running <<<"$o"
 }
 rule1_is_injected() {
-  lab_on_node "$NODE" "sudo -n iptables -L INPUT -n --line-numbers | awk '\$1 == 1' | grep -q 'dpt:${VXLAN_PORT}'"
+  local o
+  o="$(out_or_fail lab_on_node "$NODE" "sudo -n iptables -L INPUT -n --line-numbers")" || return 1
+  awk '$1 == 1' <<<"$o" | grep -q "dpt:${VXLAN_PORT}"
 }
 rule1_pkts() {
-  lab_on_node "$NODE" "sudo -n iptables -vnxL INPUT --line-numbers | awk '\$1 == 1 {print \$2}'"
+  local o
+  o="$(out_or_fail lab_on_node "$NODE" "sudo -n iptables -vnxL INPUT --line-numbers")" || return 1
+  awk '$1 == 1 {print $2}' <<<"$o"
 }
-counter_went_up() { [[ "$(rule1_pkts)" -gt "${PKTS_BEFORE:-0}" ]]; }
+counter_went_up() {
+  local now
+  now="$(rule1_pkts)" || return 1
+  [[ "$now" =~ ^[0-9]+$ && "$now" -gt "${PKTS_BEFORE:-0}" ]]
+}
 no_injected_rule() {
-  ! lab_on_node "$NODE" "sudo -n iptables -S INPUT | grep -q 'node-hardening'"
+  local o
+  o="$(out_or_fail lab_on_node "$NODE" "sudo -n iptables -S INPUT")" || return 1
+  [[ -n "$o" ]] && ! grep -q 'node-hardening' <<<"$o"
 }
 no_record_on_node() {
-  ! lab_on_node "$NODE" "sudo -n test -e /var/lib/k8s-break-fix/cni-cross-node/port"
+  local o
+  o="$(out_or_fail lab_on_node "$NODE" "if sudo -n test -e /var/lib/k8s-break-fix/cni-cross-node/port; then echo present; else echo absent; fi")" || return 1
+  [[ "$o" == absent ]]
 }
-namespace_gone() { ! kubectl get namespace "$NS" >/dev/null 2>&1; }
-no_probe_pods() { [[ -z "$(kubectl -n default get pods break-fix-net-a break-fix-net-b --ignore-not-found -o name 2>/dev/null)" ]]; }
+namespace_gone() {
+  local o
+  o="$(out_or_fail kubectl get namespace "$NS" --ignore-not-found -o name)" || return 1
+  [[ -z "$o" ]]
+}
+no_probe_pods() {
+  local o
+  o="$(out_or_fail kubectl -n default get pods break-fix-net-a break-fix-net-b --ignore-not-found -o name)" || return 1
+  [[ -z "$o" ]]
+}
 
 # --- phases ---------------------------------------------------------------------
 symptom() {
