@@ -1,0 +1,30 @@
+name: checks
+
+# Static checks and the regression suite. No cluster: kubectl, ssh and
+# multipass are faked by tests/mocks. Real failure injection runs only on the
+# lab cluster (scripts/selftest-local.sh), never in CI.
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Bash syntax
+        run: git ls-files -z '*.sh' tests/mocks/multipass tests/mocks/ssh | xargs -0 -n1 bash -n
+
+      - name: ShellCheck
+        run: git ls-files -z '*.sh' tests/mocks/multipass tests/mocks/ssh | xargs -0 shellcheck -x -S warning
+
+      - name: Python mock compiles
+        run: python3 -m py_compile tests/mocks/kubectl
+
+      - name: Regression tests
+        run: tests/run.sh

@@ -61,6 +61,28 @@ require_lab_context() {
     die "Could not read the current kubeconfig context."
   [[ "$current" == "$LAB_CONTEXT" ]] ||
     die "Refusing to run: current context is '${current}', expected '${LAB_CONTEXT}' (override with LAB_CONTEXT)."
+  require_registered_cluster
+}
+
+# The context name alone is weak: every kubeadm cluster calls its admin context
+# kubernetes-admin@kubernetes. The UID of the kube-system namespace is unique
+# per cluster. The first run registers it (trust on first use) in
+# ~/.k8s-break-fix/cluster-uid; after that, any other cluster is refused.
+require_registered_cluster() {
+  local uid registered file="${STATE_DIR}/cluster-uid"
+  uid="$(kubectl get namespace kube-system -o jsonpath='{.metadata.uid}' 2>/dev/null)" ||
+    die "Could not read the cluster identity (kube-system namespace UID); is the API server reachable?"
+  [[ -n "$uid" ]] || die "The kube-system namespace has no UID; refusing to run."
+  if [[ -f "$file" ]]; then
+    registered="$(cat "$file")"
+    [[ "$uid" == "$registered" ]] ||
+      die "Refusing to run: this cluster (kube-system UID ${uid}) is not the registered lab cluster (${registered}). If you rebuilt the lab cluster on purpose, delete ${file}."
+  else
+    mkdir -p "$STATE_DIR"
+    chmod 700 "$STATE_DIR"
+    printf '%s\n' "$uid" >"$file"
+    log "Registered this cluster as the lab cluster (kube-system UID ${uid})."
+  fi
 }
 
 # Node scenarios must target workers only. A node counts as control plane if it

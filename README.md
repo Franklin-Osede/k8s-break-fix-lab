@@ -48,6 +48,8 @@ Every injection goes through the checks in [scripts/lib.sh](scripts/lib.sh):
 | `LAB_CONTEXT` | The current kubeconfig context must equal it. Default: `kubernetes-admin@kubernetes`. |
 | Control-plane guard | Node scenarios refuse nodes with a control-plane/master role label or a kube-apiserver pod. Control-plane scenarios (see below) are the only ones that touch the control plane, and only in a lab with a single control-plane node. |
 | One at a time | A new injection is refused while a previous one is still `injecting`, `active` or `failed`. |
+| Cluster identity | Besides the context name, the UID of the `kube-system` namespace is checked. The first run registers it in `~/.k8s-break-fix/cluster-uid`; any other cluster is refused, even with the same context name. |
+| Ownership | Scripts only change or delete what they created: namespaces are created exclusively and labelled with their scenario, probe pods get unique names and a per-run label, and config files are restored only if they still match what was injected. |
 | Lab lock | `inject`, `reset` and `selftest` take an exclusive `flock` on `~/.k8s-break-fix/lock`, so two lab operations never run at the same time. |
 
 State is kept in `~/.k8s-break-fix/state` (mode 600): scenario, target node, timestamp and
@@ -158,6 +160,12 @@ Kubernetes v1.37.2, containerd 2.2.1, Flannel):
 scenarios with a `drill.sh` and `verify.sh --once` can be self-tested; the others are
 being added one by one.
 
+### Continuous integration
+
+Every push runs [checks](.github/workflows/checks.yml) on GitHub Actions: Bash syntax,
+ShellCheck and the regression suite below. CI never touches a cluster; real failure
+injection runs only on the lab cluster with `scripts/selftest-local.sh`.
+
 ### Regression tests (scenario authors)
 
 `tests/run.sh` checks the failure handling of the scripts without a cluster: `kubectl` is
@@ -175,8 +183,11 @@ down; a failed namespace lookup during reset (Labs 5 and 7); a failed verify dur
 (the namespace is kept so the next reset checks again); an existing namespace that must
 never be adopted, also when the existence check is flaky; a verify whose first passing
 check lands at the deadline; and `selftest-local.sh` stopping at the first failure and
-never copying an old report. Every failure-handling fix gets a case here, and the case
-must fail against the old code.
+never copying an old report; Lab 5 probe pods never deleting pods the lab did not
+create; another cluster with the same context name being refused; and the runner failing
+when no case runs. Every failure-handling fix gets a case here, and the case must fail
+against the old code. Every scenario must prove it cannot change or delete resources it
+did not create.
 
 ### Exam terminal setup
 

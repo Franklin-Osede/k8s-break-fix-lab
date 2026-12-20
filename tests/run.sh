@@ -33,4 +33,10 @@ for case_file in "$ROOT"/tests/cases/*"${pattern}"*.sh; do
 done
 
 printf '\n%d passed, %d failed\n' "$pass" "${#fails[@]}"
+# Zero cases run is a failure, never a green result (a typo in the pattern or
+# broken discovery must not pass in CI).
+if ((pass + ${#fails[@]} == 0)); then
+  printf 'ERROR: no test case matched%s.\n' "${pattern:+ \"$pattern\"}" >&2
+  exit 1
+fi
 ((${#fails[@]} == 0))

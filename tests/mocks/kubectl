@@ -11,6 +11,8 @@ Environment switches:
   KILL_AFTER_PATCH=1    the caller is killed right after a ConfigMap patch
   NS_CHECK=fail         only the plain "get namespace break-fix-app" check fails
   COREDNS_NEVER_CRASHES=1  names fail, but no CoreDNS pod ever restarts
+  MOCK_CLUSTER_UID=x    the kube-system namespace UID (cluster identity)
+  pods/<name>           pods in "default" (content: their probe label value)
 """
 import json, os, re, signal, sys
 
@@ -34,8 +36,15 @@ if "config current-context" in j:
     out("kubernetes-admin@kubernetes\n")
 if os.environ.get("API") == "down":
     refused()
-if os.environ.get("API_NS") == "down" and "namespace" in j and "create configmap" not in j:
+if os.environ.get("API_NS") == "down" and "namespace" in j and "break-fix-app" in j and "create configmap" not in j:
     refused()
+
+# cluster identity (lib.sh require_registered_cluster)
+if a[:3] == ["get", "namespace", "kube-system"]:
+    out(os.environ.get("MOCK_CLUSTER_UID", "uid-lab-cluster"))
+
+PODS = os.path.join(S, "pods")
+os.makedirs(PODS, exist_ok=True)
 
 ns_exists = os.path.exists(NS)
 # NS_CHECK=fail: the plain existence check ("kubectl get namespace break-fix-app")
@@ -61,6 +70,18 @@ if a[:2] == ["get", "node"]:
 # namespace break-fix-app
 if a[:2] == ["create", "-f"]:
     doc = sys.stdin.read()
+    if "kind: Pod" in doc:
+        for d in doc.split("\n---"):
+            m = re.search(r"\n  name: (\S+)", "\n" + d)
+            if not m:
+                continue
+            path = os.path.join(PODS, m.group(1))
+            if os.path.exists(path):
+                sys.stderr.write('Error from server (AlreadyExists): pods "%s" already exists\n' % m.group(1))
+                sys.exit(1)
+            p = re.search(r'k8s-break-fix-lab/probe: "?([^"\s]+)', d)
+            open(path, "w").write(p.group(1) if p else "")
+        out("")
     if "kind: Namespace" in doc:
         if ns_exists:
             sys.stderr.write('Error from server (AlreadyExists): namespaces "break-fix-app" already exists\n')
@@ -77,6 +98,18 @@ if "get namespace" in j:
     if "jsonpath" in j:
         out(owner)
     out("namespace/break-fix-app\n")
+if a[:2] == ["delete", "pod"]:
+    if "-l" in a:
+        sel = a[a.index("-l") + 1]
+        want = sel.split("=", 1)[1] if "=" in sel else None
+        for name in os.listdir(PODS):
+            if want is not None and open(os.path.join(PODS, name)).read() == want:
+                os.remove(os.path.join(PODS, name))
+    else:
+        for name in a[2:]:
+            if not name.startswith("-") and os.path.exists(os.path.join(PODS, name)):
+                os.remove(os.path.join(PODS, name))
+    out("")
 if "delete namespace" in j:
     if ns_exists:
         os.remove(NS)

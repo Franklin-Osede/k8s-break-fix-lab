@@ -71,7 +71,7 @@ namespace_gone() {
 }
 no_probe_pods() {
   local o
-  o="$(out_or_fail kubectl -n default get pods break-fix-net-a break-fix-net-b --ignore-not-found -o name)" || return 1
+  o="$(out_or_fail kubectl -n default get pods -l k8s-break-fix-lab/probe -o name)" || return 1
   [[ -z "$o" ]]
 }
 

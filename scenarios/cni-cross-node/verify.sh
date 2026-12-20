@@ -25,8 +25,12 @@ TIMEOUT="${VERIFY_TIMEOUT:-120}"
 POD_TIMEOUT="${VERIFY_POD_TIMEOUT:-180}"
 INTERVAL=5
 NS="default"
-POD_A="break-fix-net-a"   # on the target node
-POD_B="break-fix-net-b"   # on another worker
+# Probe pods get a unique name and a label with this run's ID. They are created
+# with "kubectl create" (fails if the name exists) and deleted only by that
+# label, so verify.sh never touches a pod it did not create.
+PROBE_ID="$(date +%s)-$$-${RANDOM}"
+POD_A="break-fix-net-a-${PROBE_ID}"   # on the target node
+POD_B="break-fix-net-b-${PROBE_ID}"   # on another worker
 IMAGE="busybox:1.36"
 
 # shellcheck source=SCRIPTDIR/../../scripts/lib.sh
@@ -35,8 +39,11 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/lib.sh"
 [[ "$TIMEOUT" =~ ^[0-9]+$ ]] || die "VERIFY_TIMEOUT must be a whole number of seconds."
 [[ "$POD_TIMEOUT" =~ ^[0-9]+$ ]] || die "VERIFY_POD_TIMEOUT must be a whole number of seconds."
 
-# Only ever look at (and create test pods in) the lab cluster.
+# Only ever look at (and create test pods in) the lab cluster, and never while
+# another lab operation runs (reset.sh and selftest.sh already hold the lock;
+# a standalone run, e.g. "random.sh check", takes it here).
 require_lab_context
+lab_lock
 
 if ! ready="$(node_ready_status "$NODE" 2>&1)"; then
   printf 'ERROR: cannot read node %s: %s\n' "$NODE" "$ready" >&2
@@ -50,9 +57,9 @@ fi
 OTHER="$(other_worker_node "$NODE")"
 [[ -n "$OTHER" ]] || { printf 'ERROR: no other Ready worker node to test against.\n' >&2; exit 2; }
 
-# Always remove the test pods, whatever happens.
+# Always remove this run's test pods (and only those), whatever happens.
 cleanup() {
-  kubectl delete pod "$POD_A" "$POD_B" -n "$NS" --ignore-not-found --wait=false >/dev/null 2>&1 || true
+  kubectl delete pod -n "$NS" -l "k8s-break-fix-lab/probe=${PROBE_ID}" --ignore-not-found --wait=false >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
@@ -66,6 +73,7 @@ metadata:
   namespace: ${NS}
   labels:
     app.kubernetes.io/part-of: k8s-break-fix-lab
+    k8s-break-fix-lab/probe: "${PROBE_ID}"
 spec:
   nodeName: $2
   restartPolicy: Never
@@ -78,9 +86,9 @@ spec:
 YAML
 }
 
-# Start from fresh pods: an old pod could hide a fix that does not survive.
-kubectl delete pod "$POD_A" "$POD_B" -n "$NS" --ignore-not-found --wait=true >/dev/null 2>&1 || true
-if ! { test_pod "$POD_A" "$NODE"; echo '---'; test_pod "$POD_B" "$OTHER"; } | kubectl apply -f - >/dev/null; then
+# Fresh pods every run (unique names): an old pod could hide a fix that does
+# not survive.
+if ! { test_pod "$POD_A" "$NODE"; echo '---'; test_pod "$POD_B" "$OTHER"; } | kubectl create -f - >/dev/null; then
   printf 'ERROR: could not create the test pods.\n' >&2
   exit 2
 fi
