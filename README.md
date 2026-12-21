@@ -89,7 +89,7 @@ depends on the scenario, from 60 to 180 seconds:
 
 | Scenario | Default `VERIFY_TIMEOUT` |
 | --- | --- |
-| kubelet-down, service-no-endpoints | 60 s |
+| kubelet-down, service-no-endpoints, service-wrong-targetport | 60 s |
 | kubelet-misconfig | 90 s |
 | containerd-down, cni-cross-node, coredns-broken | 120 s (cni-cross-node also waits up to `VERIFY_POD_TIMEOUT`=180 s for its test pods) |
 | kube-apiserver-misconfig | 180 s |
@@ -149,12 +149,13 @@ Kubernetes v1.37.2, containerd 2.2.1, Flannel):
 | Scenario | Self-test | Run |
 | --- | --- | --- |
 | kubelet-down | PASS, 14/14 stages, ~2m | 2026-12-21, `d465115` |
-| kubelet-misconfig | not yet (no `drill.sh`) | |
+| kubelet-misconfig | drill added, first run pending | |
 | containerd-down | not yet (no `drill.sh`) | |
 | kube-apiserver-misconfig | not yet (no `drill.sh`) | |
 | cni-cross-node | PASS, 14/14 stages, ~1m35s | 2026-12-21, `d465115` |
 | service-no-endpoints | PASS, 14/14 stages, ~1m | 2026-12-21, `d465115` |
 | coredns-broken | PASS, 14/14 stages, ~1m40s | 2026-12-21, `d465115` |
+| service-wrong-targetport | drill added, first run pending | |
 
 `drill.sh` contains the solution, so do not read it before practising a scenario. Only
 scenarios with a `drill.sh` and `verify.sh --once` can be self-tested; the others are
@@ -184,8 +185,10 @@ down; a failed namespace lookup during reset (Labs 5 and 7); a failed verify dur
 never be adopted, also when the existence check is flaky; a verify whose first passing
 check lands at the deadline; and `selftest-local.sh` stopping at the first failure and
 never copying an old report; Lab 5 probe pods never deleting pods the lab did not
-create; another cluster with the same context name being refused; and the runner failing
-when no case runs. Every failure-handling fix gets a case here, and the case must fail
+create; another cluster with the same context name being refused; the runner failing
+when no case runs; Lab 2 inject waiting for NotReady, its reset cleaning up after a manual
+fix and its verify finishing the stability window; and Lab 8 inject → reset → reset, a
+failed verify keeping the namespace, and an unreadable Service being an error. Every failure-handling fix gets a case here, and the case must fail
 against the old code. Every scenario must prove it cannot change or delete resources it
 did not create.
 
@@ -210,6 +213,7 @@ bash setup/exam-shell.sh && source ~/.bashrc
 | [cni-cross-node](scenarios/cni-cross-node/README.md) | From `client` in `break-fix-app`, `http://web` does not answer. All nodes are `Ready`. |
 | [service-no-endpoints](scenarios/service-no-endpoints/README.md) | From `client` in `break-fix-app`, `http://web` does not answer. All nodes are `Ready`. |
 | [coredns-broken](scenarios/coredns-broken/README.md) | From `client` in `break-fix-app`, `http://web` does not answer. All nodes are `Ready`. |
+| [service-wrong-targetport](scenarios/service-wrong-targetport/README.md) | From `client` in `break-fix-app`, `http://web` does not answer. All nodes are `Ready`. |
 
 ## Adding a scenario
 

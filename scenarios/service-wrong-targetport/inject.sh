@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+# Breaks the web Service for the service-wrong-targetport scenario.
+# Deploys the shared client/web workload on two different workers, checks that
+# it works, then points the Service's targetPort at a port nginx does not
+# listen on (8080 instead of 80). The Service keeps its endpoints: the pods
+# are selected and ready, but traffic is sent to the wrong port.
+# Usage: K8S_BREAK_FIX_LAB=1 ./inject.sh [node]   (default node: node01)
+# Env:   INJECT_TIMEOUT=<seconds>  how long to wait for each stage (default 120)
+set -euo pipefail
+
+SCENARIO="service-wrong-targetport"
+NODE="${1:-node01}"
+TIMEOUT="${INJECT_TIMEOUT:-120}"
+NS="break-fix-app"
+# The targetPort after the break. reset.sh only undoes exactly this value.
+BROKEN_PORT=8080
+
+# shellcheck source=SCRIPTDIR/../../scripts/lib.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/lib.sh"
+
+[[ "$TIMEOUT" =~ ^[0-9]+$ ]] || die "INJECT_TIMEOUT must be a whole number of seconds."
+
+# Safety first: opt-in switch, right cluster, nothing pending, worker only.
+require_lab_switch
+require_lab_context
+require_no_active_injection
+require_worker_node "$NODE"
+require_node_ready "$NODE"
+
+OTHER="$(other_worker_node "$NODE")"
+[[ -n "$OTHER" ]] || die "No other Ready worker node found; this scenario needs two workers."
+require_worker_node "$OTHER"
+
+# The namespace is shared by the scenarios that start from "client cannot reach
+# web". Never reuse or delete one that is already there.
+if kubectl get namespace "$NS" >/dev/null 2>&1; then
+  die "Namespace ${NS} already exists (from an earlier run). Run 'scripts/random.sh reset' or that scenario's reset.sh first."
+fi
+
+# Record the attempt BEFORE changing anything.
+state_write "$SCENARIO" "$NODE" injecting
+
+fail() {
+  state_write "$SCENARIO" "$NODE" failed
+  die "$* Run ./reset.sh ${NODE} to restore."
+}
+
+# 1. The workload: same shape as the other scenarios of this family.
+# The namespace first, exclusively: never adopt one that already exists.
+create_owned_namespace "$NS" "$SCENARIO" || fail "Could not create namespace ${NS} (it may already exist)."
+kubectl apply -f - >/dev/null <<YAML || fail "Could not create the workload."
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: ${NS}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: web
+  template:
+    metadata:
+      labels:
+        app: web
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: ${OTHER}
+      containers:
+      - name: nginx
+        image: nginx:1.27-alpine
+        ports:
+        - containerPort: 80
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+  namespace: ${NS}
+spec:
+  selector:
+    app: web
+  ports:
+  - port: 80
+    targetPort: 80
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: client
+  namespace: ${NS}
+  labels:
+    app: client
+spec:
+  nodeName: ${NODE}
+  terminationGracePeriodSeconds: 0
+  containers:
+  - name: busybox
+    image: busybox:1.36
+    command: ["sh", "-c", "while true; do sleep 3600; done"]
+YAML
+
+log "Waiting up to ${TIMEOUT}s for the workload to start (web on ${OTHER}, client on ${NODE})."
+kubectl -n "$NS" rollout status deployment/web --timeout="${TIMEOUT}s" >/dev/null 2>&1 ||
+  fail "The web Deployment did not become ready."
+kubectl -n "$NS" wait pod client --for=condition=Ready --timeout="${TIMEOUT}s" >/dev/null 2>&1 ||
+  fail "The client pod did not become ready."
+
+# Returns 0 if the client gets the nginx page through the Service name.
+client_reaches_web() {
+  kubectl -n "$NS" exec client -- wget -qO- -T 3 "http://web/" 2>/dev/null | grep -q 'Welcome to nginx'
+}
+
+# 2. Baseline: the Service must work BEFORE we break it.
+deadline=$((SECONDS + TIMEOUT))
+until client_reaches_web; do
+  ((SECONDS < deadline)) || fail "The client cannot reach http://web even before the injection."
+  sleep 3
+done
+log "Baseline OK: client on ${NODE} reaches http://web (pod on ${OTHER})."
+
+# 3. The break: send the Service's traffic to a port nothing listens on.
+kubectl -n "$NS" patch service web --type json \
+  -p "[{\"op\":\"replace\",\"path\":\"/spec/ports/0/targetPort\",\"value\":${BROKEN_PORT}}]" >/dev/null ||
+  fail "Could not patch the web Service."
+
+# 4. Only mark the scenario active once the client really cannot reach web.
+deadline=$((SECONDS + TIMEOUT))
+while client_reaches_web; do
+  ((SECONDS < deadline)) || fail "The Service was changed, but the client still reaches http://web."
+  sleep 3
+done
+
+state_write "$SCENARIO" "$NODE" active
+log "Injection complete: the web Service sends traffic to port ${BROKEN_PORT}, where nothing listens."

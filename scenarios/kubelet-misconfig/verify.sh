@@ -3,13 +3,21 @@
 # A single Ready reading is not enough: a crash-looping kubelet can briefly look
 # fine. The node must be Ready, the kubelet active, and both must STAY that way
 # for VERIFY_STABLE seconds without systemd restarting the kubelet.
-# Usage: ./verify.sh [node]   (default node: node01)
+# Usage: ./verify.sh [--once] [node]   (default node: node01)
+#   --once  answer now, without waiting for recovery: two readings INTERVAL
+#           seconds apart, both healthy with no kubelet restart in between
+#           (a crash-looping kubelet can look fine for a single reading).
 # Env:   VERIFY_TIMEOUT=<seconds>  total time to wait (default 90)
 #        VERIFY_STABLE=<seconds>   how long it must stay healthy (default 20)
 # Exit:  0 recovered | 1 not fixed | 2 connection/permission error
 set -euo pipefail
 
 SCENARIO="kubelet-misconfig"
+ONCE=0
+if [[ "${1:-}" == "--once" ]]; then
+  ONCE=1
+  shift
+fi
 NODE="${1:-node01}"
 TIMEOUT="${VERIFY_TIMEOUT:-90}"
 STABLE="${VERIFY_STABLE:-20}"
@@ -30,6 +38,10 @@ kubelet_info() {
 }
 
 deadline=$((SECONDS + TIMEOUT))
+if ((ONCE == 1)); then
+  STABLE=$INTERVAL
+  deadline=$SECONDS
+fi
 stable_since=""
 restarts_at_start=""
 while true; do
@@ -58,7 +70,14 @@ while true; do
     stable_since=""
   fi
 
-  ((SECONDS < deadline)) || break
+  # Out of time, but a healthy run in progress may finish its stability
+  # window (up to STABLE seconds past the deadline). Otherwise a fix landing
+  # just before the deadline would be reported as "not fixed" while healthy.
+  if ((SECONDS >= deadline)); then
+    if [[ -z "$stable_since" ]] || ((SECONDS >= deadline + STABLE)); then
+      break
+    fi
+  fi
   sleep "$INTERVAL"
 done
 

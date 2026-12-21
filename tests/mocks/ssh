@@ -1,10 +1,26 @@
 #!/usr/bin/env bash
-# Fake ssh for the regression tests: the remote side reports "nothing recorded"
-# (exit 10) to the scenarios' reset scripts, and answers simple checks.
-cat >/dev/null 2>&1 || true
+# Fake ssh for the regression tests.
+#
+# Default: the remote side reports "nothing recorded" (exit 10) to the scenario
+# reset scripts and answers simple checks.
+# MOCK_SSH_EXEC=1: remote scripts sent with "sudo -n bash -s" really run, with
+# /var/lib and /etc/kubernetes mapped under $MOCK_STATE/root and systemctl
+# replaced by a no-op, so the node-side logic of inject/reset is exercised.
+# MOCK_KUBELET=<state>  what "systemctl is-active kubelet" prints (default active)
 cmd="${*: -1}"
+root="$MOCK_STATE/root"
 case "$cmd" in
-  *"bash -s"*) exit 10 ;;
-  *"systemctl is-active"*) echo active ;;
+  *"bash -s"*)
+    if [[ "${MOCK_SSH_EXEC:-}" == 1 ]]; then
+      script="$(sed -e "s#/var/lib/#${root}/var/lib/#g" -e "s#/etc/kubernetes/#${root}/etc/kubernetes/#g" \
+        -e 's#systemctl restart kubelet#true#g')"
+      bash -c "$script"
+      exit $?
+    fi
+    cat >/dev/null
+    exit 10
+    ;;
+  *"systemctl show kubelet"*) echo "${MOCK_KUBELET:-active} 0" ;;
+  *"systemctl is-active"*) echo "${MOCK_KUBELET:-active}" ;;
   *) exit 0 ;;
 esac

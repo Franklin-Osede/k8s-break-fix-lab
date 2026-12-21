@@ -30,3 +30,16 @@ fail() {
 }
 expect_eq() { [[ "$1" == "$2" ]] || fail "$3 (got '$1', expected '$2')"; ok "$3"; }
 expect_ne() { [[ "$1" != "$2" ]] || fail "$3 (got '$1')"; ok "$3"; }
+
+# A node-side filesystem for Lab 2 (used with MOCK_SSH_EXEC=1): a kubelet
+# config whose clientCAFile points to an existing CA file under the mock root.
+seed_kubelet_config() {
+  local root="$MOCK_STATE/root"
+  mkdir -p "$root/var/lib/kubelet" "$root/etc/kubernetes/pki"
+  echo "fake CA" >"$root/etc/kubernetes/pki/ca.crt"
+  printf 'authentication:\n  x509:\n    clientCAFile: %s\nauthorization:\n  mode: Webhook\n' \
+    "$root/etc/kubernetes/pki/ca.crt" >"$root/var/lib/kubelet/config.yaml"
+  KUBELET_CONFIG="$root/var/lib/kubelet/config.yaml"
+  CONFIG_SHA="$(sha256sum <"$KUBELET_CONFIG" | awk '{print $1}')"
+}
+lab2_records() { ls "$MOCK_STATE/root/var/lib/k8s-break-fix/kubelet-misconfig/" 2>/dev/null | tr '\n' ' '; }

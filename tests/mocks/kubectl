@@ -12,6 +12,11 @@ Environment switches:
   NS_CHECK=fail         only the plain "get namespace break-fix-app" check fails
   COREDNS_NEVER_CRASHES=1  names fail, but no CoreDNS pod ever restarts
   MOCK_CLUSTER_UID=x    the kube-system namespace UID (cluster identity)
+  MOCK_NODE_READY=x     Ready status of every node (default: True, or False
+                        while the Lab 2 kubelet config under root/ is broken)
+  WEB_ALWAYS_DOWN=1     http://web never answers
+  API_SVC=down          calls on Service web fail
+  svc-target            targetPort of Service web (default 80)
   pods/<name>           pods in "default" (content: their probe label value)
 """
 import json, os, re, signal, sys
@@ -52,8 +57,10 @@ ns_exists = os.path.exists(NS)
 if os.environ.get("NS_CHECK") == "fail" and a[:3] == ["get", "namespace", "break-fix-app"] and len(a) == 3:
     refused()
 owner = open(NS).read() if ns_exists else ""
-dns_ok = (os.path.exists(CF) and "kubernets " not in open(CF).read()
+dns_ok = ((not os.path.exists(CF) or "kubernets " not in open(CF).read())
           and not os.environ.get("DNS_ALWAYS_BROKEN"))
+SVC = os.path.join(S, "svc-target")   # targetPort of Service web (default 80)
+target = open(SVC).read().strip() if os.path.exists(SVC) else "80"
 
 # nodes (lib.sh safety checks and other_worker_node)
 if "get nodes -l" in j and "!node-role" in j:
@@ -63,7 +70,12 @@ if "get nodes -l" in j:
 if "component=kube-apiserver" in j:
     out("")
 if a[:2] == ["get", "node"] and "Ready" in j:
-    out("True")
+    # MOCK_NODE_READY wins; otherwise the node is NotReady while the Lab 2
+    # kubelet config under the mock root points to a missing CA file.
+    if "MOCK_NODE_READY" in os.environ:
+        out(os.environ["MOCK_NODE_READY"])
+    kcfg = os.path.join(S, "root/var/lib/kubelet/config.yaml")
+    out("False" if os.path.exists(kcfg) and re.search(r"clientCAFile: \S+x\n", open(kcfg).read()) else "True")
 if a[:2] == ["get", "node"]:
     out("node/" + a[2] + "\n")
 
@@ -131,6 +143,13 @@ if "exec client" in j:
         if not dns_ok:
             sys.stderr.write("wget: bad address 'web'\n")
             sys.exit(1)
+        # Through the Service (name or ClusterIP, no explicit port) traffic goes
+        # to targetPort; "host:port" means a direct call to that port.
+        explicit = re.search(r"[0-9a-z.]:([0-9]+)", j.split("wget")[-1])
+        port = explicit.group(1) if explicit else target
+        if os.environ.get("WEB_ALWAYS_DOWN") or port != "80":
+            sys.stderr.write("wget: can't connect to remote host (10.96.1.1): Connection refused\n")
+            sys.exit(1)
         out("<title>Welcome to nginx!</title>\n")
     out("")
 if "rollout" in j or (a and a[0] == "wait"):
@@ -153,6 +172,19 @@ if "k8s-app=kube-dns" in j and "restartCount" in j:
     out("2\n2\n" if crashed else "0\n0\n")
 if "service-name=kube-dns" in j:
     out("" if not dns_ok else "true\ntrue\n")
+# Service web (Lab 8: targetPort)
+if os.environ.get("API_SVC") == "down" and "service web" in j:
+    refused()
+if "patch service web" in j and "--type json" in j:
+    patch = json.loads(a[a.index("-p") + 1])
+    open(SVC, "w").write(str(patch[0]["value"]))
+    out("service/web patched\n")
+if "get service web" in j and "targetPort" in j:
+    out(target)
+if "get deployment web" in j and "containerPort" in j:
+    out("80")
+if "service-name=web" in j:
+    out("true\n" if ns_exists else "")
 if "get deployment coredns" in j:
     out("2")
 
