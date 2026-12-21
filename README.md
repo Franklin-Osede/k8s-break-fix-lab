@@ -187,7 +187,7 @@ check lands at the deadline; and `selftest-local.sh` stopping at the first failu
 never copying an old report; Lab 5 probe pods never deleting pods the lab did not
 create; another cluster with the same context name being refused; the runner failing
 when no case runs; Lab 2 inject waiting for NotReady, its reset cleaning up after a manual
-fix and its verify finishing the stability window; and Lab 8 inject → reset → reset, a
+fix, an inject interrupted after any line being recoverable and its verify finishing the stability window; and Lab 8 inject → reset → reset, a
 failed verify keeping the namespace, and an unreadable Service being an error. Every failure-handling fix gets a case here, and the case must fail
 against the old code. Every scenario must prove it cannot change or delete resources it
 did not create.

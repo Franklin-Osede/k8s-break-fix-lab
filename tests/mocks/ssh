@@ -6,6 +6,9 @@
 # MOCK_SSH_EXEC=1: remote scripts sent with "sudo -n bash -s" really run, with
 # /var/lib and /etc/kubernetes mapped under $MOCK_STATE/root and systemctl
 # replaced by a no-op, so the node-side logic of inject/reset is exercised.
+# MOCK_SSH_CUT_FILE=<file>: if the file exists, the NEXT executed remote script
+# runs only its first N lines (N read from the file, which is then removed) and
+# ssh exits 255, as if the connection dropped right after line N.
 # MOCK_KUBELET=<state>  what "systemctl is-active kubelet" prints (default active)
 cmd="${*: -1}"
 root="$MOCK_STATE/root"
@@ -14,6 +17,11 @@ case "$cmd" in
     if [[ "${MOCK_SSH_EXEC:-}" == 1 ]]; then
       script="$(sed -e "s#/var/lib/#${root}/var/lib/#g" -e "s#/etc/kubernetes/#${root}/etc/kubernetes/#g" \
         -e 's#systemctl restart kubelet#true#g')"
+      if [[ -n "${MOCK_SSH_CUT_FILE:-}" && -f "$MOCK_SSH_CUT_FILE" ]]; then
+        n="$(cat "$MOCK_SSH_CUT_FILE")"; rm -f "$MOCK_SSH_CUT_FILE"
+        bash -c "$(head -n "$n" <<<"$script")" || true
+        exit 255
+      fi
       bash -c "$script"
       exit $?
     fi

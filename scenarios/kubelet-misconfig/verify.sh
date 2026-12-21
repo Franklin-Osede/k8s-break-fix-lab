@@ -9,6 +9,7 @@
 #           (a crash-looping kubelet can look fine for a single reading).
 # Env:   VERIFY_TIMEOUT=<seconds>  total time to wait (default 90)
 #        VERIFY_STABLE=<seconds>   how long it must stay healthy (default 20)
+#        VERIFY_INTERVAL=<seconds> time between readings (default 5; tests use 1)
 # Exit:  0 recovered | 1 not fixed | 2 connection/permission error
 set -euo pipefail
 
@@ -21,13 +22,14 @@ fi
 NODE="${1:-node01}"
 TIMEOUT="${VERIFY_TIMEOUT:-90}"
 STABLE="${VERIFY_STABLE:-20}"
-INTERVAL=5
+INTERVAL="${VERIFY_INTERVAL:-5}"
 
 # shellcheck source=SCRIPTDIR/../../scripts/lib.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/lib.sh"
 
 [[ "$TIMEOUT" =~ ^[0-9]+$ ]] || die "VERIFY_TIMEOUT must be a whole number of seconds."
 [[ "$STABLE" =~ ^[0-9]+$ ]] || die "VERIFY_STABLE must be a whole number of seconds."
+[[ "$INTERVAL" =~ ^[1-9][0-9]*$ ]] || die "VERIFY_INTERVAL must be a whole number of seconds, at least 1."
 
 # Read-only, but still only ever look at the lab cluster (exits 2 otherwise).
 require_lab_context

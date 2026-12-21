@@ -25,11 +25,13 @@ require_node_ready "$NODE"
 # injection (e.g. ssh drops) is still visible and recoverable.
 state_write "$SCENARIO" "$NODE" injecting
 
-# On the node, as root:
-#   1. keep a copy of the original config.yaml (outside /tmp, survives reboots),
-#   2. point authentication.x509.clientCAFile to a file that does not exist,
-#   3. store the checksum of the modified file, so reset.sh only ever undoes
-#      exactly what this script did,
+# On the node, as root. The records are written BEFORE config.yaml changes,
+# so an interruption at any line leaves a state reset.sh can undo:
+#   1. build the broken file next to config.yaml (clientCAFile -> a file that
+#      does not exist) without touching config.yaml,
+#   2. record the original config and the checksum of the broken file, each
+#      written to a temporary name and renamed, so a record is whole or absent,
+#   3. swap the broken file in with one atomic rename,
 #   4. restart the kubelet so it reads the broken config.
 # Remote exit codes: 0 ok | 3 field not found | 4 config already broken
 #                    5 records of an earlier injection exist (run reset.sh first,
@@ -38,6 +40,7 @@ rc=0
 lab_ssh "$NODE" 'sudo -n bash -s' <<'REMOTE' || rc=$?
 set -euo pipefail
 CONFIG=/var/lib/kubelet/config.yaml
+NEW="${CONFIG}.k8s-break-fix-new"
 DIR=/var/lib/k8s-break-fix/kubelet-misconfig
 
 [[ -e "$DIR/injected.sha256" || -e "$DIR/config.yaml.orig" ]] && { echo "records of an earlier injection exist in $DIR" >&2; exit 5; }
@@ -48,13 +51,17 @@ current="$(awk '$1 == "clientCAFile:" {print $2; exit}' "$CONFIG")"
 
 mkdir -p "$DIR"
 chmod 700 "$DIR"
-cp -a "$CONFIG" "$DIR/config.yaml.orig"
-
 broken="${current}x"
-sed -i "s|^\([[:space:]]*clientCAFile:[[:space:]]*\).*\$|\1${broken}|" "$CONFIG"
-grep -q "clientCAFile: ${broken}\$" "$CONFIG" || { echo "edit did not apply" >&2; exit 3; }
+cp -a "$CONFIG" "$NEW"
+sed -i "s|^\([[:space:]]*clientCAFile:[[:space:]]*\).*\$|\1${broken}|" "$NEW"
+grep -q "clientCAFile: ${broken}\$" "$NEW" || { rm -f "$NEW"; echo "edit did not apply" >&2; exit 3; }
 
-sha256sum "$CONFIG" | awk '{print $1}' >"$DIR/injected.sha256"
+cp -a "$CONFIG" "$DIR/config.yaml.orig.tmp"
+mv -f "$DIR/config.yaml.orig.tmp" "$DIR/config.yaml.orig"
+sha256sum "$NEW" | awk '{print $1}' >"$DIR/injected.sha256.tmp"
+mv -f "$DIR/injected.sha256.tmp" "$DIR/injected.sha256"
+
+mv -f "$NEW" "$CONFIG"
 systemctl restart kubelet
 REMOTE
 
