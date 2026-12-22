@@ -10,9 +10,13 @@ set -euo pipefail
 
 NODE="${2:-node01}"
 CONFIG=/var/lib/kubelet/config.yaml
+RECORDS=/var/lib/k8s-break-fix/kubelet-misconfig
 
 # shellcheck source=SCRIPTDIR/../../scripts/test/drill-lib.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/test/drill-lib.sh"
+
+# Escapes a literal string for use in an ERE (expect_out).
+ere_escape() { sed 's/[][\\.^$*+?(){}|]/\\&/g' <<<"$1"; }
 
 # --- silent checks ------------------------------------------------------------
 # Every check returns 1 when kubectl or ssh fails (see out_or_fail).
@@ -47,7 +51,7 @@ ca_file_exists() {
 }
 no_records() {
   local o
-  o="$(out_or_fail lab_on_node "$NODE" "sudo -n sh -c 'if [ -e /var/lib/k8s-break-fix/kubelet-misconfig/injected.sha256 ] || [ -e /var/lib/k8s-break-fix/kubelet-misconfig/config.yaml.orig ]; then echo present; else echo absent; fi'")" || return 1
+  o="$(out_or_fail lab_on_node "$NODE" "sudo -n sh -c 'if [ -e /var/lib/k8s-break-fix/kubelet-misconfig/injected.sha256 ] || [ -e /var/lib/k8s-break-fix/kubelet-misconfig/config.yaml.orig ] || [ -e /var/lib/k8s-break-fix/kubelet-misconfig/swapped_at ]; then echo present; else echo absent; fi'")" || return 1
   [[ "$o" == absent ]]
 }
 
@@ -71,8 +75,32 @@ diagnose() {
   check "systemd has restarted the kubelet" kubelet_restarting
 
   step D03 "Why it fails"
-  run --on "$NODE" --retry 5 "sudo journalctl -u kubelet --no-pager -n 200 | grep -m1 'client CA file'"
-  expect_out "no such file or directory" "the kubelet cannot load its client CA file"
+  # Only journal lines written since the broken config went live count:
+  # --since is swapped_at, recorded on the node (node clock) by inject.sh right
+  # before the swap and the kubelet restart, so a line from an earlier
+  # injection can never pass this step. The error must name the exact path the
+  # config holds, not just any missing file.
+  # Wording checked on the real cluster (2026-12-21, kubelet v1.37.2):
+  #   "command failed" err="failed to run Kubelet: open <path>: no such file or directory"
+  local since cfg broken
+  if ! since="$(out_or_fail lab_on_node "$NODE" "sudo -n cat ${RECORDS}/swapped_at")" ||
+    [[ ! "$since" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}\ [0-9]{2}:[0-9]{2}:[0-9]{2}\ UTC$ ]]; then
+    fail "the time the broken config went live is recorded on ${NODE} (got '${since:-}')"
+  elif ! cfg="$(out_or_fail lab_on_node "$NODE" "sudo -n cat ${CONFIG}")" ||
+    ! broken="$(awk '$1 == "clientCAFile:" {print $2; exit}' <<<"$cfg")" || [[ -z "$broken" ]]; then
+    fail "the configured clientCAFile can be read on ${NODE}"
+  else
+    # pipefail: a journalctl failure fails the step even if it printed a
+    # matching line first. No grep -m1: grep and tail read everything, so
+    # journalctl never gets SIGPIPE. (In the video, without set -o pipefail.)
+    run --on "$NODE" --retry 5 "set -o pipefail; sudo journalctl -u kubelet --no-pager --since '${since}' | grep 'failed to run Kubelet' | tail -n 1"
+    if ((LAST_RC != 0)); then
+      fail "the kubelet journal since the injection could be read and has the error (exit ${LAST_RC})"
+    else
+      expect_out "failed to run Kubelet: open $(ere_escape "$broken"): no such file or directory" \
+        "since the injection, the kubelet fails because it cannot open ${broken}"
+    fi
+  fi
 
   step D04 "The kubelet configuration"
   run --on "$NODE" "sudo grep -n clientCAFile ${CONFIG}"

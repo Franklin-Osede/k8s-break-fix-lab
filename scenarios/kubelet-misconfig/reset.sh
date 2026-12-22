@@ -31,15 +31,22 @@ NEW="${CONFIG}.k8s-break-fix-new"
 DIR=/var/lib/k8s-break-fix/kubelet-misconfig
 ORIG="$DIR/config.yaml.orig"
 SHA="$DIR/injected.sha256"
+AT="$DIR/swapped_at"
 
 # Leftovers of an interrupted injection (never live files): safe to remove.
-rm -f "$NEW" "$DIR/config.yaml.orig.tmp" "$DIR/injected.sha256.tmp"
+rm -f "$NEW" "$DIR/config.yaml.orig.tmp" "$DIR/injected.sha256.tmp" "$DIR/swapped_at.tmp"
 
-[[ -f "$ORIG" || -f "$SHA" ]] || exit 10
+# Records are removed in the order SHA, ORIG, AT, so an interrupted removal
+# leaves ORIG+AT (handled below) or AT alone. AT alone is an orphan of this
+# scenario's own records: remove it, or the next inject refuses (exit 5).
+if [[ ! -f "$ORIG" && ! -f "$SHA" ]]; then
+  rm -f "$AT"
+  exit 10
+fi
 
 actual="$(sha256sum "$CONFIG" | awk '{print $1}')"
 if [[ -f "$ORIG" && "$actual" == "$(sha256sum "$ORIG" | awk '{print $1}')" ]]; then
-  rm -f "$SHA" "$ORIG"
+  rm -f "$SHA" "$ORIG" "$AT"
   exit 12
 fi
 if [[ -f "$ORIG" && -f "$SHA" && "$actual" == "$(cat "$SHA")" ]]; then
@@ -47,7 +54,7 @@ if [[ -f "$ORIG" && -f "$SHA" && "$actual" == "$(cat "$SHA")" ]]; then
   mv -f "$NEW" "$CONFIG"
   systemctl restart kubelet
   # The injection is undone: remove its records so a second reset is a no-op.
-  rm -f "$SHA" "$ORIG"
+  rm -f "$SHA" "$ORIG" "$AT"
   exit 0
 fi
 exit 11

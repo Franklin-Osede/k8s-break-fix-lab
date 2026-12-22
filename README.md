@@ -149,7 +149,7 @@ Kubernetes v1.37.2, containerd 2.2.1, Flannel):
 | Scenario | Self-test | Run |
 | --- | --- | --- |
 | kubelet-down | PASS, 14/14 stages, ~2m | 2026-12-21, `d465115` |
-| kubelet-misconfig | drill added, first run pending | |
+| kubelet-misconfig | FAIL at Diagnostic evidence: D03 looked for wording the kubelet never logs (fixed, new run pending) | 2026-12-21, `5ab3b06` |
 | containerd-down | not yet (no `drill.sh`) | |
 | kube-apiserver-misconfig | not yet (no `drill.sh`) | |
 | cni-cross-node | PASS, 14/14 stages, ~1m35s | 2026-12-21, `d465115` |
@@ -187,7 +187,7 @@ check lands at the deadline; and `selftest-local.sh` stopping at the first failu
 never copying an old report; Lab 5 probe pods never deleting pods the lab did not
 create; another cluster with the same context name being refused; the runner failing
 when no case runs; Lab 2 inject waiting for NotReady, its reset cleaning up after a manual
-fix, an inject interrupted after any line being recoverable and its verify finishing the stability window; and Lab 8 inject → reset → reset, a
+fix, an inject interrupted after any line being recoverable, its verify finishing the stability window, and drill step D03 only accepting the kubelet error for the configured path written after the config swap (and failing when journalctl fails, also after printing a valid line, or the swap time is missing), and its reset clearing the records left by an interrupted removal so the next inject can start; and Lab 8 inject → reset → reset, a
 failed verify keeping the namespace, and an unreadable Service being an error. Every failure-handling fix gets a case here, and the case must fail
 against the old code. Every scenario must prove it cannot change or delete resources it
 did not create.

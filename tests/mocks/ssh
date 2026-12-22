@@ -10,6 +10,11 @@
 # runs only its first N lines (N read from the file, which is then removed) and
 # ssh exits 255, as if the connection dropped right after line N.
 # MOCK_KUBELET=<state>  what "systemctl is-active kubelet" prints (default active)
+# MOCK_JOURNAL=<file>   the kubelet journal (see the journalctl case below)
+# MOCK_JOURNAL_FAIL=1   journalctl prints only an error and exits 1
+# MOCK_JOURNAL_FAIL=partial  journalctl prints the lines, then an error, exit 1
+# "sudo -n cat <path>"  prints that file of the fake node (paths under /var/lib
+#                       and /etc/kubernetes mapped as above); exit 1 if missing
 cmd="${*: -1}"
 root="$MOCK_STATE/root"
 case "$cmd" in
@@ -27,6 +32,49 @@ case "$cmd" in
     fi
     cat >/dev/null
     exit 10
+    ;;
+  *"journalctl -u kubelet"*)
+    # MOCK_JOURNAL=<file>: the kubelet journal, one "<UTC ISO 8601> <message>"
+    # per line. --since '<date>' keeps the lines at or after that time; without
+    # it the last 200 lines are printed. The rest of the pipeline (after the
+    # first |) runs on that output, and its exit code is returned.
+    journal="${MOCK_JOURNAL:-/dev/null}"
+    since=""
+    re="--since '([^']*)'"
+    [[ "$cmd" =~ $re ]] && since="${BASH_REMATCH[1]}"
+    rest="cat"
+    [[ "$cmd" == *"|"* ]] && rest="${cmd#*|}"
+    journal_out() {
+      if [[ "${MOCK_JOURNAL_FAIL:-}" == 1 ]]; then
+        echo "Failed to open journal: Input/output error" >&2
+        return 1
+      fi
+      if [[ -z "$since" ]]; then
+        tail -n 200 "$journal"
+      else
+        local s t m
+        s="$(date -u -d "$since" +%s)"
+        while read -r t m; do
+          (($(date -u -d "$t" +%s) >= s)) && printf '%s %s\n' "$t" "$m"
+        done <"$journal"
+      fi
+      if [[ "${MOCK_JOURNAL_FAIL:-}" == partial ]]; then
+        echo "Failed to read journal entry: Bad message" >&2
+        return 1
+      fi
+    }
+    # Like the real node: a pipeline's exit is that of its last command,
+    # unless the command line sets pipefail.
+    if [[ "$cmd" == *"set -o pipefail"* ]]; then set -o pipefail; fi
+    journal_out | bash -c "$rest"
+    exit $?
+    ;;
+  "sudo -n cat "*)
+    f="${cmd#sudo -n cat }"
+    f="${f/#\/var\/lib\//${root}/var/lib/}"
+    f="${f/#\/etc\/kubernetes\//${root}/etc/kubernetes/}"
+    cat -- "$f" 2>/dev/null
+    exit $?
     ;;
   *"systemctl show kubelet"*) echo "${MOCK_KUBELET:-active} 0" ;;
   *"systemctl is-active"*) echo "${MOCK_KUBELET:-active}" ;;

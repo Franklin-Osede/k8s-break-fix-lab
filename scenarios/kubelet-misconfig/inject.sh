@@ -31,8 +31,11 @@ state_write "$SCENARIO" "$NODE" injecting
 #      does not exist) without touching config.yaml,
 #   2. record the original config and the checksum of the broken file, each
 #      written to a temporary name and renamed, so a record is whole or absent,
-#   3. swap the broken file in with one atomic rename,
-#   4. restart the kubelet so it reads the broken config.
+#   3. record when the broken config goes live (swapped_at, node clock, UTC):
+#      the drill reads the kubelet journal only from this time on, so a log
+#      line from an earlier injection never counts as evidence,
+#   4. swap the broken file in with one atomic rename,
+#   5. restart the kubelet so it reads the broken config.
 # Remote exit codes: 0 ok | 3 field not found | 4 config already broken
 #                    5 records of an earlier injection exist (run reset.sh first,
 #                      so its saved original config is never overwritten).
@@ -43,7 +46,7 @@ CONFIG=/var/lib/kubelet/config.yaml
 NEW="${CONFIG}.k8s-break-fix-new"
 DIR=/var/lib/k8s-break-fix/kubelet-misconfig
 
-[[ -e "$DIR/injected.sha256" || -e "$DIR/config.yaml.orig" ]] && { echo "records of an earlier injection exist in $DIR" >&2; exit 5; }
+[[ -e "$DIR/injected.sha256" || -e "$DIR/config.yaml.orig" || -e "$DIR/swapped_at" ]] && { echo "records of an earlier injection exist in $DIR" >&2; exit 5; }
 
 current="$(awk '$1 == "clientCAFile:" {print $2; exit}' "$CONFIG")"
 [[ -n "$current" ]] || { echo "clientCAFile not found in $CONFIG" >&2; exit 3; }
@@ -60,6 +63,8 @@ cp -a "$CONFIG" "$DIR/config.yaml.orig.tmp"
 mv -f "$DIR/config.yaml.orig.tmp" "$DIR/config.yaml.orig"
 sha256sum "$NEW" | awk '{print $1}' >"$DIR/injected.sha256.tmp"
 mv -f "$DIR/injected.sha256.tmp" "$DIR/injected.sha256"
+date -u '+%Y-%m-%d %H:%M:%S UTC' >"$DIR/swapped_at.tmp"
+mv -f "$DIR/swapped_at.tmp" "$DIR/swapped_at"
 
 mv -f "$NEW" "$CONFIG"
 systemctl restart kubelet
