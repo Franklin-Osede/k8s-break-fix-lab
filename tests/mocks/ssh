@@ -10,6 +10,8 @@
 # runs only its first N lines (N read from the file, which is then removed) and
 # ssh exits 255, as if the connection dropped right after line N.
 # MOCK_KUBELET=<state>  what "systemctl is-active kubelet" prints (default active)
+# MOCK_CONTAINERD=<state>, MOCK_CRI=<cri-ok|cri-down>  Lab 3 verify's node check
+# MOCK_CONTAINERD_STOPPED=@<epoch>  containerd's InactiveEnterTimestamp (Lab 3 drill)
 # MOCK_JOURNAL=<file>   the kubelet journal (see the journalctl case below)
 # MOCK_JOURNAL_FAIL=1   journalctl prints only an error and exits 1
 # MOCK_JOURNAL_FAIL=partial  journalctl prints the lines, then an error, exit 1
@@ -75,6 +77,15 @@ case "$cmd" in
     f="${f/#\/etc\/kubernetes\//${root}/etc/kubernetes/}"
     cat -- "$f" 2>/dev/null
     exit $?
+    ;;
+  *"systemctl is-active containerd"*"crictl info"*)
+    # Lab 3 verify: "<containerd> <kubelet> <cri-ok|cri-down>"
+    echo "${MOCK_CONTAINERD:-active} ${MOCK_KUBELET:-active} ${MOCK_CRI:-cri-ok}"
+    ;;
+  *"crictl images"*) echo "registry.k8s.io/pause:3.10" ;;
+  *"systemctl show containerd -p InactiveEnterTimestamp"*)
+    # Lab 3 drill: when containerd stopped ("@<epoch>"; empty if never)
+    echo "${MOCK_CONTAINERD_STOPPED:-}"
     ;;
   *"systemctl show kubelet"*) echo "${MOCK_KUBELET:-active} 0" ;;
   *"systemctl is-active"*) echo "${MOCK_KUBELET:-active}" ;;

@@ -17,6 +17,10 @@ Environment switches:
   WEB_ALWAYS_DOWN=1     http://web never answers
   API_SVC=down          calls on Service web fail
   svc-target            targetPort of Service web (default 80)
+  probe-path            readiness probe path of Deployment web (default /); web is
+                        Ready only while it is / or /index.html (Lab 9)
+  MOCK_NO_PROBE=1       Deployment web has no readiness probe (and is Ready)
+  API_DEPLOY=down       calls on Deployment web fail
   pods/<name>           pods in "default" (content: their probe label value)
 """
 import json, os, re, signal, sys
@@ -61,6 +65,10 @@ dns_ok = ((not os.path.exists(CF) or "kubernets " not in open(CF).read())
           and not os.environ.get("DNS_ALWAYS_BROKEN"))
 SVC = os.path.join(S, "svc-target")   # targetPort of Service web (default 80)
 target = open(SVC).read().strip() if os.path.exists(SVC) else "80"
+PROBE = os.path.join(S, "probe-path")  # readiness probe path of Deployment web
+no_probe = bool(os.environ.get("MOCK_NO_PROBE"))
+probe_path = "" if no_probe else (open(PROBE).read().strip() if os.path.exists(PROBE) else "/")
+web_ready = no_probe or probe_path in ("/", "/index.html")
 
 # nodes (lib.sh safety checks and other_worker_node)
 if "get nodes -l" in j and "!node-role" in j:
@@ -147,6 +155,10 @@ if "exec client" in j:
         # to targetPort; "host:port" means a direct call to that port.
         explicit = re.search(r"[0-9a-z.]:([0-9]+)", j.split("wget")[-1])
         port = explicit.group(1) if explicit else target
+        # No ready endpoint (Lab 9): the Service name refuses.
+        if not web_ready and not explicit and re.search(r"\bweb\b", j.split("wget")[-1]):
+            sys.stderr.write("wget: can't connect to remote host (10.96.1.1): Connection refused\n")
+            sys.exit(1)
         if os.environ.get("WEB_ALWAYS_DOWN") or port != "80":
             sys.stderr.write("wget: can't connect to remote host (10.96.1.1): Connection refused\n")
             sys.exit(1)
@@ -181,10 +193,23 @@ if "patch service web" in j and "--type json" in j:
     out("service/web patched\n")
 if "get service web" in j and "targetPort" in j:
     out(target)
+# Deployment web (Lab 9: readiness probe)
+if os.environ.get("API_DEPLOY") == "down" and "deployment web" in j:
+    refused()
+if "patch deployment web" in j and "--type json" in j:
+    patch = json.loads(a[a.index("-p") + 1])
+    open(PROBE, "w").write(str(patch[0]["value"]))
+    out("deployment.apps/web patched\n")
+if "get deployment web" in j and "readinessProbe.httpGet.path" in j:
+    out(probe_path)
+if "get deployment web" in j and "readinessProbe}" in j:
+    out("" if no_probe else json.dumps({"httpGet": {"path": probe_path, "port": 80}, "periodSeconds": 2}))
+if "get deployment web" in j and "updatedReplicas" in j:
+    out("1/1/1/2/2" if web_ready else "1/1//2/2")
 if "get deployment web" in j and "containerPort" in j:
     out("80")
 if "service-name=web" in j:
-    out("true\n" if ns_exists else "")
+    out(("true\n" if web_ready else "false\n") if ns_exists else "")
 if "get deployment coredns" in j:
     out("2")
 

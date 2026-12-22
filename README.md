@@ -90,7 +90,7 @@ depends on the scenario, from 60 to 180 seconds:
 | Scenario | Default `VERIFY_TIMEOUT` |
 | --- | --- |
 | kubelet-down, service-no-endpoints, service-wrong-targetport | 60 s |
-| kubelet-misconfig | 90 s |
+| kubelet-misconfig, readiness-probe-failing | 90 s |
 | containerd-down, cni-cross-node, coredns-broken | 120 s (cni-cross-node also waits up to `VERIFY_POD_TIMEOUT`=180 s for its test pods) |
 | kube-apiserver-misconfig | 180 s |
 
@@ -150,12 +150,13 @@ Kubernetes v1.37.2, containerd 2.2.1, Flannel):
 | --- | --- | --- |
 | kubelet-down | PASS, 14/14 stages, ~2m | 2026-12-21, `d465115` |
 | kubelet-misconfig | PASS, 14/14 stages, ~3m40s | 2026-12-22, `602d545` |
-| containerd-down | not yet (no `drill.sh`) | |
+| containerd-down | drill added, first run pending | |
 | kube-apiserver-misconfig | not yet (no `drill.sh`) | |
 | cni-cross-node | PASS, 14/14 stages, ~1m35s | 2026-12-21, `d465115` |
 | service-no-endpoints | PASS, 14/14 stages, ~1m | 2026-12-21, `d465115` |
 | coredns-broken | PASS, 14/14 stages, ~1m40s | 2026-12-21, `d465115` |
 | service-wrong-targetport | PASS, 14/14 stages, ~50s | 2026-12-22, `602d545` |
+| readiness-probe-failing | drill added, first run pending | |
 
 `drill.sh` contains the solution, so do not read it before practising a scenario. Only
 scenarios with a `drill.sh` and `verify.sh --once` can be self-tested; the others are
@@ -187,8 +188,8 @@ check lands at the deadline; and `selftest-local.sh` stopping at the first failu
 never copying an old report; Lab 5 probe pods never deleting pods the lab did not
 create; another cluster with the same context name being refused; the runner failing
 when no case runs; Lab 2 inject waiting for NotReady, its reset cleaning up after a manual
-fix, an inject interrupted after any line being recoverable, its verify finishing the stability window, and drill step D03 only accepting the kubelet error for the configured path written after the config swap (and failing when journalctl fails, also after printing a valid line, or the swap time is missing), and its reset clearing the records left by an interrupted removal so the next inject can start; and Lab 8 inject → reset → reset, a
-failed verify keeping the namespace, and an unreadable Service being an error. Every failure-handling fix gets a case here, and the case must fail
+fix, an inject interrupted after any line being recoverable, its verify finishing the stability window, and drill step D03 only accepting the kubelet error for the configured path written after the config swap (and failing when journalctl fails, also after printing a valid line, or the swap time is missing), and its reset clearing the records left by an interrupted removal so the next inject can start; Lab 8 inject → reset → reset, a
+failed verify keeping the namespace, and an unreadable Service being an error; Lab 3 verify never deleting pods it did not create and answering at once with `--once`, and drill step D03 only accepting the kubelet's containerd.sock error written after containerd stopped (and failing when journalctl fails, also after printing a valid line, or the stop time is unknown); and Lab 9 inject → reset → reset, a failed verify keeping the namespace, an unreadable Deployment being an error, a removed readiness probe not counting as a fix, a manual fix with another valid path being left untouched, and `verify --once`. Every failure-handling fix gets a case here, and the case must fail
 against the old code. Every scenario must prove it cannot change or delete resources it
 did not create.
 
@@ -214,6 +215,7 @@ bash setup/exam-shell.sh && source ~/.bashrc
 | [service-no-endpoints](scenarios/service-no-endpoints/README.md) | From `client` in `break-fix-app`, `http://web` does not answer. All nodes are `Ready`. |
 | [coredns-broken](scenarios/coredns-broken/README.md) | From `client` in `break-fix-app`, `http://web` does not answer. All nodes are `Ready`. |
 | [service-wrong-targetport](scenarios/service-wrong-targetport/README.md) | From `client` in `break-fix-app`, `http://web` does not answer. All nodes are `Ready`. |
+| [readiness-probe-failing](scenarios/readiness-probe-failing/README.md) | From `client` in `break-fix-app`, `http://web` does not answer. All nodes are `Ready`. |
 
 ## Adding a scenario
 

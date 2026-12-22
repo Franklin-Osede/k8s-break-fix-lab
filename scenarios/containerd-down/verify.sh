@@ -3,30 +3,46 @@
 # The node being Ready is not enough: containers that were already running can
 # survive a containerd outage. So this also checks that the runtime answers and
 # that a NEW pod can start on the node.
-# Usage: ./verify.sh [node]   (default node: node01)
+# Usage: ./verify.sh [--once] [node]   (default node: node01)
+#   --once  observe the node once and answer now, no waiting. Used by selftest.sh.
 # Env:   VERIFY_TIMEOUT=<seconds>  total time to wait (default 120)
 # Exit:  0 recovered | 1 not fixed | 2 connection/permission error
 set -euo pipefail
 
 SCENARIO="containerd-down"
+ONCE=0
+if [[ "${1:-}" == "--once" ]]; then
+  ONCE=1
+  shift
+fi
 NODE="${1:-node01}"
 TIMEOUT="${VERIFY_TIMEOUT:-120}"
 INTERVAL=5
-TEST_POD="break-fix-runtime-check"
+# The test pod gets a unique name and a label with this run's ID. It is created
+# with "kubectl create" (fails if the name exists) and deleted only by that
+# label, so verify.sh never touches a pod it did not create.
+PROBE_ID="$(date +%s)-$$-${RANDOM}"
+TEST_POD="break-fix-runtime-check-${PROBE_ID}"
 
 # shellcheck source=SCRIPTDIR/../../scripts/lib.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/lib.sh"
 
 [[ "$TIMEOUT" =~ ^[0-9]+$ ]] || die "VERIFY_TIMEOUT must be a whole number of seconds."
 
-# Only ever look at (and create the test pod in) the lab cluster.
+# Only ever look at (and create the test pod in) the lab cluster, and never
+# while another lab operation runs (reset.sh and selftest.sh already hold the
+# lock; a standalone run, e.g. "random.sh check", takes it here).
 require_lab_context
+lab_lock
 
-# Always remove the test pod, whatever happens.
-cleanup() { kubectl delete pod "$TEST_POD" -n default --ignore-not-found --wait=false >/dev/null 2>&1 || true; }
+# Always remove this run's test pod (and only that one), whatever happens.
+cleanup() {
+  kubectl delete pod -n default -l "k8s-break-fix-lab/probe=${PROBE_ID}" --ignore-not-found --wait=false >/dev/null 2>&1 || true
+}
 trap cleanup EXIT
 
 deadline=$((SECONDS + TIMEOUT))
+((ONCE == 1)) && deadline=$SECONDS
 
 # 1. Node Ready, both services active and the runtime answering.
 while true; do
@@ -56,11 +72,10 @@ done
 image="$(lab_ssh "$NODE" "sudo -n crictl images | awk '/pause/ {print \$1\":\"\$2; exit}'" 2>/dev/null || true)"
 [[ -n "$image" ]] || { printf 'ERROR: could not find the pause image on %s.\n' "$NODE" >&2; exit 2; }
 
-cleanup
 remaining=$((deadline - SECONDS))
 ((remaining > 10)) || remaining=10
 
-if ! kubectl apply -f - >/dev/null <<YAML
+if ! kubectl create -f - >/dev/null <<YAML
 apiVersion: v1
 kind: Pod
 metadata:
@@ -68,6 +83,7 @@ metadata:
   namespace: default
   labels:
     app.kubernetes.io/part-of: k8s-break-fix-lab
+    k8s-break-fix-lab/probe: "${PROBE_ID}"
 spec:
   nodeName: ${NODE}
   restartPolicy: Never
