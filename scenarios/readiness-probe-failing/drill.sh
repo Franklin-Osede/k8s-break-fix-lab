@@ -3,8 +3,15 @@
 # scripts/selftest.sh. Same commands and order as the video (kubectl instead of
 # the k alias). In the video the fix is `k edit deployment web` in vim; here it
 # is the equivalent patch.
-# Wording of the probe event and of busybox wget on a 404 is UNVERIFIED until
-# the first real self-test: correct the patterns from that report if needed.
+# Wording checked on the real cluster (2026-12-23, run
+# readiness-probe-failing-20261223T081955Z, kubelet v1.37.2, busybox 1.36):
+#   wget web        wget: can't connect to remote host (<ClusterIP>): Connection refused
+#   probe events    Readiness probe failed: Get "http://<ip>:80/healthz": ... connection refused
+#                   (while nginx starts), then
+#                   Readiness probe failed: HTTP probe failed with statuscode: 404
+#   wget /healthz   wget: server returned error: HTTP/1.1 404 Not Found
+# The table of "get endpointslices" lists the pod IP whether it is ready or
+# not, so D02 also shows the Ready condition with describe.
 # Usage: drill.sh <symptom|diagnose|fix|clean> [node]   (default node: node01)
 # Functions are called indirectly by drill_main and check; upper-case values
 # come from load_vars.
@@ -76,6 +83,7 @@ symptom() {
   step S03 "The symptom"
   run "kubectl -n $NS exec client -- wget -qO- -T 3 web"
   expect_error "client cannot reach http://web"
+  expect_out "Connection refused" "the connection is refused"
 }
 
 diagnose() {
@@ -90,11 +98,14 @@ diagnose() {
   step D02 "The endpoints"
   run "kubectl -n $NS get endpointslices -o wide"
   check "the pod is in the EndpointSlice, but not ready (not the Lab 6 problem)" endpoint_listed_not_ready
+  # UNVERIFIED until the next real self-test: the describe format of the Ready condition.
+  run "kubectl -n $NS describe endpointslice -l kubernetes.io/service-name=web | grep -i ready"
+  expect_out "Ready: +false" "describe shows the endpoint as Ready: false"
 
   step D03 "Why the pod is not Ready"
   run "kubectl -n $NS describe pod -l app=web | grep -i readiness"
   expect_out "/healthz" "the readiness probe asks for /healthz"
-  expect_out "Readiness probe failed" "the kubelet reports readiness probe failures"
+  expect_out "Readiness probe failed: HTTP probe failed with statuscode: 404" "the kubelet reports: HTTP probe failed with statuscode 404"
   check "the Deployment's probe path is /healthz" probe_path_is /healthz
 
   step D04 "The probe path on the pod"
