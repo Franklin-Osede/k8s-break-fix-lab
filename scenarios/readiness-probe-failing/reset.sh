@@ -37,6 +37,22 @@ if [[ "$owner" != "$SCENARIO" ]]; then
   exit 0
 fi
 
+# An interrupted inject can leave this scenario's namespace without (all of)
+# its workload. Then there is nothing to restore or verify: delete the
+# namespace, which this scenario created, so the next inject can start.
+# A failed lookup is an error, never "missing".
+workload="$(kubectl -n "$NS" get deployment/web service/web pod/client --ignore-not-found -o name)" ||
+  die "Cannot read the workload in ${NS} (is the API server reachable?); state not changed."
+if (($(grep -c . <<<"$workload") < 3)); then
+  log "The workload in ${NS} is incomplete (interrupted injection); deleting the namespace this scenario created."
+  kubectl delete namespace "$NS" --wait=false >/dev/null
+  kubectl wait --for=delete "namespace/${NS}" --timeout="${TIMEOUT}s" >/dev/null 2>&1 ||
+    die "Namespace ${NS} was not deleted within ${TIMEOUT}s."
+  log "Namespace ${NS} deleted."
+  state_mark_recovered "$SCENARIO" "$NODE"
+  exit 0
+fi
+
 # Undo the break only if the probe path is still exactly what inject.sh set.
 # A failed lookup is an error, never "already fixed".
 current="$(kubectl -n "$NS" get deployment web -o jsonpath='{.spec.template.spec.containers[0].readinessProbe.httpGet.path}')" ||

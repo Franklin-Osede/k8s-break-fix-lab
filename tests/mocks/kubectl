@@ -21,6 +21,9 @@ Environment switches:
                         Ready only while it is / or /index.html (Lab 9)
   MOCK_NO_PROBE=1       Deployment web has no readiness probe (and is Ready)
   API_DEPLOY=down       calls on Deployment web fail
+  MOCK_APPLY_FAIL=1     "kubectl apply" fails and creates nothing (interrupted inject)
+  MOCK_EXEC_DOWN_AFTER_BREAK=1  "kubectl exec" fails like an API error once the
+                        probe path is /healthz (Lab 9)
   pods/<name>           pods in "default" (content: their probe label value)
 """
 import json, os, re, signal, sys
@@ -65,6 +68,7 @@ dns_ok = ((not os.path.exists(CF) or "kubernets " not in open(CF).read())
           and not os.environ.get("DNS_ALWAYS_BROKEN"))
 SVC = os.path.join(S, "svc-target")   # targetPort of Service web (default 80)
 target = open(SVC).read().strip() if os.path.exists(SVC) else "80"
+NOWL = os.path.join(S, "no-workload")  # the shared workload was never created
 PROBE = os.path.join(S, "probe-path")  # readiness probe path of Deployment web
 no_probe = bool(os.environ.get("MOCK_NO_PROBE"))
 probe_path = "" if no_probe else (open(PROBE).read().strip() if os.path.exists(PROBE) else "/")
@@ -133,10 +137,22 @@ if a[:2] == ["delete", "pod"]:
 if "delete namespace" in j:
     if ns_exists:
         os.remove(NS)
+    if os.path.exists(NOWL):
+        os.remove(NOWL)
     out("")
 if a and a[0] == "apply":
     sys.stdin.read()
+    if os.environ.get("MOCK_APPLY_FAIL"):
+        open(NOWL, "w").close()
+        sys.stderr.write("error: failed to create the workload\n")
+        sys.exit(1)
     out("")
+# Lab 9 reset: which objects of the workload exist ("" if none).
+if "get deployment/web service/web pod/client" in j:
+    out("" if os.path.exists(NOWL) else "deployment.apps/web\nservice/web\npod/client\n")
+if os.path.exists(NOWL) and ("deployment web" in j or "deployment/web" in j or "exec client" in j):
+    sys.stderr.write('Error from server (NotFound): deployments.apps "web" not found\n')
+    sys.exit(1)
 
 # workload
 # Lab 5 verify probe pods
@@ -147,6 +163,9 @@ if "break-fix-net" in j and "podIP" in j:
 if "get pod client" in j:
     out("pod/client\n", 0 if ns_exists else 1)
 if "exec client" in j:
+    if os.environ.get("MOCK_EXEC_DOWN_AFTER_BREAK") and probe_path == "/healthz":
+        sys.stderr.write("error: unable to upgrade connection: The connection to the server was refused\n")
+        sys.exit(1)
     if "nslookup" in j or "wget" in j:
         if not dns_ok:
             sys.stderr.write("wget: bad address 'web'\n")

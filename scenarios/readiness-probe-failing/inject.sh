@@ -116,6 +116,8 @@ kubectl -n "$NS" wait pod client --for=condition=Ready --timeout="${TIMEOUT}s" >
   fail "The client pod did not become ready."
 
 # Returns 0 if the client gets the nginx page through the Service name.
+# Any failure (also a kubectl/API error) returns 1: fine for the baseline,
+# where only success counts.
 client_reaches_web() {
   # Not "| grep -q": with pipefail, grep exiting early can fail the pipeline.
   grep -q 'Welcome to nginx' <<<"$(kubectl -n "$NS" exec client -- wget -qO- -T 3 "http://web/" 2>/dev/null || true)"
@@ -134,10 +136,19 @@ kubectl -n "$NS" patch deployment web --type json \
   -p "[{\"op\":\"replace\",\"path\":\"/spec/template/spec/containers/0/readinessProbe/httpGet/path\",\"value\":\"${BROKEN_PATH}\"}]" >/dev/null ||
   fail "Could not patch the web Deployment."
 
-# 4. Only mark the scenario active once the client really cannot reach web.
+# Returns 0 only on positive evidence that the break works: wget ran in the
+# client and the Service refused the connection (the wording seen on the real
+# cluster). A kubectl exec or API error is never evidence of the break.
+client_refused() {
+  local o
+  o="$(kubectl -n "$NS" exec client -- wget -qO- -T 3 "http://web/" 2>&1 || true)"
+  grep -q "can't connect to remote host .*: Connection refused" <<<"$o"
+}
+
+# 4. Only mark the scenario active once the client is really refused.
 deadline=$((SECONDS + TIMEOUT))
-while client_reaches_web; do
-  ((SECONDS < deadline)) || fail "The probe was changed, but the client still reaches http://web."
+until client_refused; do
+  ((SECONDS < deadline)) || fail "The probe was changed, but the break could not be confirmed (the client still reaches http://web, or kubectl exec failed)."
   sleep 3
 done
 
