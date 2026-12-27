@@ -11,6 +11,7 @@
 # ssh exits 255, as if the connection dropped right after line N.
 # MOCK_KUBELET=<state>  what "systemctl is-active kubelet" prints (default active)
 # MOCK_CONTAINERD=<state>, MOCK_CRI=<cri-ok|cri-down>  Lab 3 verify's node check
+# MOCK_APISERVER_LOG=<text>  the newest kube-apiserver log (Lab 4 inject evidence)
 # MOCK_CONTAINERD_STOPPED=@<epoch>  containerd's InactiveEnterTimestamp (Lab 3 drill)
 # MOCK_JOURNAL=<file>   the kubelet journal (see the journalctl case below)
 # MOCK_JOURNAL_FAIL=1   journalctl prints only an error and exits 1
@@ -83,6 +84,17 @@ case "$cmd" in
     echo "${MOCK_CONTAINERD:-active} ${MOCK_KUBELET:-active} ${MOCK_CRI:-cri-ok}"
     ;;
   *"crictl images"*) echo "registry.k8s.io/pause:3.10" ;;
+  *"crictl logs"*"kube-apiserver"*)
+    # Lab 4: the newest kube-apiserver log. MOCK_APISERVER_LOG wins; otherwise
+    # the fake manifest decides.
+    if [[ -n "${MOCK_APISERVER_LOG:-}" ]]; then
+      echo "$MOCK_APISERVER_LOG"
+    elif grep -q -- '- --etcd-server=' "$root/etc/kubernetes/manifests/kube-apiserver.yaml" 2>/dev/null; then
+      echo "Error: unknown flag: --etcd-server"
+    else
+      echo 'I1227 08:35:12.874359       1 secure_serving.go:213] Serving securely on [::]:6443'
+    fi
+    ;;
   *"systemctl show containerd -p InactiveEnterTimestamp"*)
     # Lab 3 drill: when containerd stopped ("@<epoch>"; empty if never)
     echo "${MOCK_CONTAINERD_STOPPED:-}"

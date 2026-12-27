@@ -103,10 +103,24 @@ require_registered_cluster() {
     printf '%s\n' "$uid" >"$file"
     log "Registered this cluster as the lab cluster (kube-system UID ${uid})."
   fi
-  # Record the CA fingerprint once, while the UID proves this is the lab cluster.
-  if [[ ! -s "$cafile" ]] && ca="$(cluster_ca_fingerprint)"; then
+  # While the UID proves this is the lab cluster, keep the recorded CA
+  # fingerprint current (also after a rebuilt cluster was registered anew).
+  if ca="$(cluster_ca_fingerprint)" && [[ "$ca" != "$(cat "$cafile" 2>/dev/null)" ]]; then
     printf '%s\n' "$ca" >"$cafile"
+    log "Recorded the lab cluster's CA fingerprint (${cafile})."
   fi
+}
+
+# For scenarios that take the API server down (Lab 4): reset and verify will
+# have to identify the cluster offline, so refuse to start unless a CA
+# fingerprint is recorded AND matches the current kubeconfig. Call it after
+# require_lab_context (which records it while the API answers).
+require_offline_identity() {
+  local ca cafile="${STATE_DIR}/cluster-ca-sha256"
+  ca="$(cluster_ca_fingerprint)" ||
+    die "Cannot read the cluster CA from the kubeconfig; reset could not identify the cluster while the API server is down. Refusing to inject."
+  [[ -s "$cafile" && "$ca" == "$(cat "$cafile")" ]] ||
+    die "No verified CA fingerprint recorded for this cluster (${cafile}); reset could not identify it while the API server is down. Refusing to inject."
 }
 
 # Node scenarios must target workers only. A node counts as control plane if it

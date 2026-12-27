@@ -18,6 +18,7 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/lib.sh"
 # Safety first: opt-in switch, right cluster, nothing pending, control plane only.
 require_lab_switch
 require_lab_context
+require_offline_identity
 require_no_active_injection
 require_control_plane_node "$NODE"
 kubectl get --raw='/readyz' --request-timeout=5s >/dev/null 2>&1 ||
@@ -69,17 +70,25 @@ if ((rc != 0)); then
   die "Injection failed on ${NODE} (exit ${rc}). Run ./reset.sh ${NODE} to restore."
 fi
 
-# Only mark the scenario active once the API server has really gone away.
-log "Manifest changed on ${NODE}; waiting up to ${TIMEOUT}s for the API server to stop answering."
+# Only mark the scenario active on evidence of exactly this break: the API
+# server does not answer AND its newest container failed on the bad flag.
+# Any other reason for /readyz to fail is not this injection. (On the real
+# cluster the new container appears some 30 s after the manifest change;
+# until then the newest log is the old API server shutting down.)
+flag_rejected() {
+  grep -q 'unknown flag: --etcd-server' <<<"$(lab_on_node "$NODE" \
+    "sudo -n crictl logs \$(sudo -n crictl ps -a --name kube-apiserver -l -q) 2>&1 | tail -n 20" 2>/dev/null || true)"
+}
+log "Manifest changed on ${NODE}; waiting up to ${TIMEOUT}s for the API server to fail on the bad flag."
 deadline=$((SECONDS + TIMEOUT))
 while ((SECONDS < deadline)); do
   sleep "$INTERVAL"
-  if ! kubectl get --raw='/readyz' --request-timeout=5s >/dev/null 2>&1; then
+  if ! kubectl get --raw='/readyz' --request-timeout=5s >/dev/null 2>&1 && flag_rejected; then
     state_write "$SCENARIO" "$NODE" active
-    log "Injection complete on ${NODE} (API server not answering)."
+    log "Injection complete on ${NODE} (API server not answering: unknown flag --etcd-server)."
     exit 0
   fi
 done
 
 state_write "$SCENARIO" "$NODE" failed
-die "Manifest changed on ${NODE}, but the API server kept answering for ${TIMEOUT}s. Run ./reset.sh ${NODE} to restore."
+die "Manifest changed on ${NODE}, but no evidence within ${TIMEOUT}s that the API server fails on the bad flag. Run ./reset.sh ${NODE} to restore."

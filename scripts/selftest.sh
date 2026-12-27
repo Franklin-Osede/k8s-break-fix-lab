@@ -99,7 +99,20 @@ skip() {
   done
 }
 
+# Every inject.sh records its attempt in the state file BEFORE it changes
+# anything. If the state file is unchanged since just before the last inject,
+# that inject refused in its pre-checks and changed nothing: a reset then
+# could only touch what this lab did not create (start a kubelet someone
+# stopped, remove an affinity someone set), so it is skipped.
+state_snapshot() { cat "$STATE_FILE" 2>/dev/null || true; }
+BEFORE_INJECT="$(state_snapshot)"
 emergency_reset() {
+  if [[ "$(state_snapshot)" == "$BEFORE_INJECT" ]]; then
+    result "Emergency reset" SKIPPED "inject changed nothing"
+    printf '  %-28s SKIPPED (inject refused before changing anything)\n' "Emergency reset"
+    printf '\n## Emergency reset\n\nSkipped: the state file is unchanged since before inject.sh ran, so inject.sh refused in its pre-checks and changed nothing; nothing to reset.\n' >>"$TRANSCRIPT"
+    return 0
+  fi
   stage "Emergency reset" 0 "${DIR}/reset.sh" "${TARGET[@]}" || true
 }
 
@@ -138,7 +151,7 @@ on_interrupt() {
   printf '\n  %-28s INTERRUPTED, running emergency reset\n' "Self-test"
   result "Interrupted" FAIL "signal received"
   printf '\n## Interrupted\n\nSignal received; emergency reset follows.\n' >>"$TRANSCRIPT"
-  stage "Emergency reset" 0 "${DIR}/reset.sh" "${TARGET[@]}" || true
+  emergency_reset
   write_report
   printf '\n  %-28s %s\n\nReport: %s\n' "OVERALL" "$OVERALL" "$REPORT"
   exit 130
@@ -175,6 +188,7 @@ fi
 
 # --- Abandonment path (only after a clean recovery path) ---------------------
 if ((recovery_ok == 1)); then
+  BEFORE_INJECT="$(state_snapshot)"
   if stage "Re-injection" 0 "${DIR}/inject.sh" "${TARGET[@]}" &&
     stage "Broken again" 1 "${DIR}/verify.sh" --once "${TARGET[@]}"; then
     stage "Reset while broken" 0 "${DIR}/reset.sh" "${TARGET[@]}" || true
