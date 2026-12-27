@@ -91,7 +91,7 @@ depends on the scenario, from 60 to 180 seconds:
 | --- | --- |
 | kubelet-down, service-no-endpoints, service-wrong-targetport | 60 s |
 | kubelet-misconfig, readiness-probe-failing | 90 s |
-| containerd-down, cni-cross-node, coredns-broken | 120 s (cni-cross-node also waits up to `VERIFY_POD_TIMEOUT`=180 s for its test pods) |
+| containerd-down, cni-cross-node, coredns-broken, kube-proxy-broken | 120 s (cni-cross-node also waits up to `VERIFY_POD_TIMEOUT`=180 s for its test pods) |
 | kube-apiserver-misconfig | 180 s |
 
 `verify.sh --once` (scenarios with a self-test) observes once and answers at once.
@@ -151,12 +151,13 @@ Kubernetes v1.37.2, containerd 2.2.1, Flannel):
 | kubelet-down | PASS, 14/14 stages, ~2m | 2026-12-21, `d465115` |
 | kubelet-misconfig | PASS, 14/14 stages, ~3m40s | 2026-12-22, `602d545` |
 | containerd-down | PASS, 14/14 stages, ~2m | 2026-12-23, `10df3a7` |
-| kube-apiserver-misconfig | not yet (no `drill.sh`) | |
+| kube-apiserver-misconfig | drill added, first run pending | |
 | cni-cross-node | PASS, 14/14 stages, ~1m35s | 2026-12-21, `d465115` |
 | service-no-endpoints | PASS, 14/14 stages, ~1m | 2026-12-21, `d465115` |
 | coredns-broken | PASS, 14/14 stages, ~1m40s | 2026-12-21, `d465115` |
 | service-wrong-targetport | PASS, 14/14 stages, ~50s | 2026-12-22, `602d545` |
 | readiness-probe-failing | PASS, 14/14 stages, ~1m07s | 2026-12-25, `65131ae` |
+| kube-proxy-broken | drill added, first run pending | |
 
 `drill.sh` contains the solution, so do not read it before practising a scenario. Only
 scenarios with a `drill.sh` and `verify.sh --once` can be self-tested; the others are
@@ -189,7 +190,7 @@ never copying an old report; Lab 5 probe pods never deleting pods the lab did no
 create; another cluster with the same context name being refused; the runner failing
 when no case runs; Lab 2 inject waiting for NotReady, its reset cleaning up after a manual
 fix, an inject interrupted after any line being recoverable, its verify finishing the stability window, and drill step D03 only accepting the kubelet error for the configured path written after the config swap (and failing when journalctl fails, also after printing a valid line, or the swap time is missing), and its reset clearing the records left by an interrupted removal so the next inject can start; Lab 8 inject → reset → reset, a
-failed verify keeping the namespace, and an unreadable Service being an error; Lab 3 verify never deleting pods it did not create and answering at once with `--once`, and drill step D03 only accepting the kubelet's containerd.sock error written after containerd stopped (and failing when journalctl fails, also after printing a valid line, or the stop time is unknown); and Lab 9 inject → reset → reset, a failed verify keeping the namespace, an unreadable Deployment being an error, a removed readiness probe not counting as a fix, a manual fix with another valid path being left untouched, `verify --once`, an inject interrupted before the workload exists being recoverable by reset, and a kubectl exec error after the probe change never marking the injection active. Every failure-handling fix gets a case here, and the case must fail
+failed verify keeping the namespace, and an unreadable Service being an error; Lab 3 verify never deleting pods it did not create and answering at once with `--once`, and drill step D03 only accepting the kubelet's containerd.sock error written after containerd stopped (and failing when journalctl fails, also after printing a valid line, or the stop time is unknown); and Lab 9 inject → reset → reset, a failed verify keeping the namespace, an unreadable Deployment being an error, a removed readiness probe not counting as a fix, a manual fix with another valid path being left untouched, `verify --once`, an inject interrupted before the workload exists being recoverable by reset, and a kubectl exec error after the probe change never marking the injection active; the cluster identity being checked offline from the kubeconfig's CA fingerprint while the API server is down (and refusing another CA or a missing fingerprint); Lab 4 reset working with the API server down, an inject or a reset interrupted after any line being recoverable, and `verify --once`; and Lab 10 inject → reset → reset, inject refusing a kube-proxy DaemonSet that already has an affinity, reset removing only the exact injected affinity, an unreadable DaemonSet being an error, a failed verify keeping the namespace, an interrupted inject being recoverable, a kubectl exec error never marking the injection active, and kube-proxy being required on every node. Every failure-handling fix gets a case here, and the case must fail
 against the old code. Every scenario must prove it cannot change or delete resources it
 did not create.
 
@@ -216,6 +217,7 @@ bash setup/exam-shell.sh && source ~/.bashrc
 | [coredns-broken](scenarios/coredns-broken/README.md) | From `client` in `break-fix-app`, `http://web` does not answer. All nodes are `Ready`. |
 | [service-wrong-targetport](scenarios/service-wrong-targetport/README.md) | From `client` in `break-fix-app`, `http://web` does not answer. All nodes are `Ready`. |
 | [readiness-probe-failing](scenarios/readiness-probe-failing/README.md) | From `client` in `break-fix-app`, `http://web` does not answer. All nodes are `Ready`. |
+| [kube-proxy-broken](scenarios/kube-proxy-broken/README.md) | From `client` in `break-fix-app`, `http://web` does not answer. All nodes are `Ready`. Changes the `kube-proxy` DaemonSet. |
 
 ## Adding a scenario
 

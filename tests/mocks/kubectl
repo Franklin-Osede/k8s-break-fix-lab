@@ -12,6 +12,13 @@ Environment switches:
   NS_CHECK=fail         only the plain "get namespace break-fix-app" check fails
   COREDNS_NEVER_CRASHES=1  names fail, but no CoreDNS pod ever restarts
   MOCK_CLUSTER_UID=x    the kube-system namespace UID (cluster identity)
+  MOCK_CA_DATA=x        the kubeconfig's certificate-authority-data (offline identity)
+  proxy-affinity        affinity of DaemonSet kube-system/kube-proxy (JSON; absent = none);
+                        kube-proxy runs on every node it does not exclude (Lab 10)
+  API_DS=down           calls on DaemonSet kube-proxy fail
+  MOCK_EXEC_DOWN=1      every "kubectl exec client" fails like an API error
+  root/etc/kubernetes/manifests/kube-apiserver.yaml  if it has "- --etcd-server=",
+                        the API server is down for every call (Lab 4)
   MOCK_NODE_READY=x     Ready status of every node (default: True, or False
                         while the Lab 2 kubelet config under root/ is broken)
   WEB_ALWAYS_DOWN=1     http://web never answers
@@ -46,8 +53,18 @@ def refused():
 
 if "config current-context" in j:
     out("kubernetes-admin@kubernetes\n")
+# The cluster CA in the kubeconfig: read offline, works while the API is down.
+if "config view" in j and "certificate-authority-data" in j:
+    out(os.environ.get("MOCK_CA_DATA", "bGFiLWNsdXN0ZXItY2E="))
+# Lab 4: once the fake control-plane manifest has the bad flag, the API server
+# is down for every call (only the kubeconfig reads above still work).
+APISRV = os.path.join(S, "root", "etc", "kubernetes", "manifests", "kube-apiserver.yaml")
+if os.path.exists(APISRV) and "- --etcd-server=" in open(APISRV).read():
+    refused()
 if os.environ.get("API") == "down":
     refused()
+if "--raw=/readyz" in j:
+    out("ok")
 if os.environ.get("API_NS") == "down" and "namespace" in j and "break-fix-app" in j and "create configmap" not in j:
     refused()
 
@@ -68,6 +85,15 @@ dns_ok = ((not os.path.exists(CF) or "kubernets " not in open(CF).read())
           and not os.environ.get("DNS_ALWAYS_BROKEN"))
 SVC = os.path.join(S, "svc-target")   # targetPort of Service web (default 80)
 target = open(SVC).read().strip() if os.path.exists(SVC) else "80"
+PROXY = os.path.join(S, "proxy-affinity")  # kube-proxy DaemonSet affinity
+proxy_aff = open(PROXY).read() if os.path.exists(PROXY) else ""
+NODES = ["controlplane", "node01", "node02"]
+excluded = set()
+if proxy_aff:
+    for t in json.loads(proxy_aff)["nodeAffinity"]["requiredDuringSchedulingIgnoredDuringExecution"]["nodeSelectorTerms"]:
+        for e in t.get("matchExpressions", []):
+            if e["key"] == "kubernetes.io/hostname" and e["operator"] == "NotIn":
+                excluded.update(e["values"])
 NOWL = os.path.join(S, "no-workload")  # the shared workload was never created
 PROBE = os.path.join(S, "probe-path")  # readiness probe path of Deployment web
 no_probe = bool(os.environ.get("MOCK_NO_PROBE"))
@@ -77,6 +103,8 @@ web_ready = no_probe or probe_path in ("/", "/index.html")
 # nodes (lib.sh safety checks and other_worker_node)
 if "get nodes -l" in j and "!node-role" in j:
     out("node02 True\n")
+if "get nodes -l node-role.kubernetes.io/control-plane -o name" in j:
+    out("node/controlplane\n")
 if "get nodes -l" in j:
     out("")
 if "component=kube-apiserver" in j:
@@ -162,7 +190,14 @@ if "break-fix-net" in j and "podIP" in j:
     out("10.244.9.9")
 if "get pod client" in j:
     out("pod/client\n", 0 if ns_exists else 1)
+if "exec client" in j and os.environ.get("MOCK_EXEC_DOWN"):
+    sys.stderr.write("error: unable to upgrade connection: The connection to the server was refused\n")
+    sys.exit(1)
 if "exec client" in j:
+    # Lab 10: no kube-proxy on the client's node (node01) -> no rules for web.
+    if "node01" in excluded and "wget" in j and re.search(r"\bweb\b", j.split("wget")[-1]):
+        sys.stderr.write("wget: download timed out\n")
+        sys.exit(1)
     if os.environ.get("MOCK_EXEC_DOWN_AFTER_BREAK") and probe_path == "/healthz":
         sys.stderr.write("error: unable to upgrade connection: The connection to the server was refused\n")
         sys.exit(1)
@@ -212,6 +247,30 @@ if "patch service web" in j and "--type json" in j:
     out("service/web patched\n")
 if "get service web" in j and "targetPort" in j:
     out(target)
+# DaemonSet kube-proxy (Lab 10)
+if os.environ.get("API_DS") == "down" and "daemonset kube-proxy" in j:
+    refused()
+if "patch daemonset kube-proxy" in j and "--type json" in j:
+    op = json.loads(a[a.index("-p") + 1])[0]
+    if op["op"] == "add":
+        open(PROXY, "w").write(json.dumps(op["value"], separators=(",", ":")))
+    elif os.path.exists(PROXY):
+        os.remove(PROXY)
+    out("daemonset.apps/kube-proxy patched\n")
+if "get daemonset kube-proxy" in j and "affinity}" in j:
+    out(proxy_aff)
+n_sched = len([n for n in NODES if n not in excluded])
+if "get daemonset kube-proxy" in j and "desiredNumberScheduled}/" in j:
+    out("%d/%d/%d" % (n_sched, n_sched, n_sched))
+if "get daemonset kube-proxy" in j and "desiredNumberScheduled" in j:
+    out(str(n_sched))
+if "k8s-app=kube-proxy" in j and "spec.nodeName=" in j:
+    node = re.search(r"spec\.nodeName=([\w-]+)", j).group(1)
+    out("" if node in excluded else "True\n")
+if a[:4] == ["get", "nodes", "-o", "name"]:
+    out("".join("node/%s\n" % n for n in NODES))
+if "get pods -l app=web" in j and "podIP" in j:
+    out("10.244.2.94")
 # Deployment web (Lab 9: readiness probe)
 if os.environ.get("API_DEPLOY") == "down" and "deployment web" in j:
     refused()

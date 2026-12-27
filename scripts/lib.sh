@@ -68,10 +68,30 @@ require_lab_context() {
 # kubernetes-admin@kubernetes. The UID of the kube-system namespace is unique
 # per cluster. The first run registers it (trust on first use) in
 # ~/.k8s-break-fix/cluster-uid; after that, any other cluster is refused.
+# While the UID check passes, the fingerprint of the cluster CA in the
+# kubeconfig is recorded too (cluster-ca-sha256). When the API server does not
+# answer (Lab 4 breaks it), that fingerprint, read offline from the
+# kubeconfig, is the identity check instead: reset and verify must still work,
+# and still refuse another cluster. Without a recorded fingerprint they refuse.
+cluster_ca_fingerprint() {
+  local data
+  data="$(kubectl config view --raw --minify -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' 2>/dev/null)" ||
+    return 1
+  [[ -n "$data" ]] || return 1
+  printf '%s' "$data" | sha256sum | awk '{print $1}'
+}
+
 require_registered_cluster() {
-  local uid registered file="${STATE_DIR}/cluster-uid"
-  uid="$(kubectl get namespace kube-system -o jsonpath='{.metadata.uid}' 2>/dev/null)" ||
-    die "Could not read the cluster identity (kube-system namespace UID); is the API server reachable?"
+  local uid registered ca file="${STATE_DIR}/cluster-uid" cafile="${STATE_DIR}/cluster-ca-sha256"
+  if ! uid="$(kubectl get namespace kube-system -o jsonpath='{.metadata.uid}' 2>/dev/null)"; then
+    [[ -f "$cafile" ]] ||
+      die "Could not read the cluster identity (kube-system namespace UID; is the API server reachable?), and no cluster CA fingerprint is recorded yet to check offline."
+    ca="$(cluster_ca_fingerprint)" ||
+      die "The API server is not answering and the cluster CA could not be read from the kubeconfig; refusing to run."
+    [[ "$ca" == "$(cat "$cafile")" ]] ||
+      die "Refusing to run: the API server is not answering and the kubeconfig's cluster CA is not the registered lab cluster's (${cafile})."
+    return 0
+  fi
   [[ -n "$uid" ]] || die "The kube-system namespace has no UID; refusing to run."
   if [[ -f "$file" ]]; then
     registered="$(cat "$file")"
@@ -82,6 +102,10 @@ require_registered_cluster() {
     chmod 700 "$STATE_DIR"
     printf '%s\n' "$uid" >"$file"
     log "Registered this cluster as the lab cluster (kube-system UID ${uid})."
+  fi
+  # Record the CA fingerprint once, while the UID proves this is the lab cluster.
+  if [[ ! -s "$cafile" ]] && ca="$(cluster_ca_fingerprint)"; then
+    printf '%s\n' "$ca" >"$cafile"
   fi
 }
 

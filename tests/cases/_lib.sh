@@ -43,3 +43,13 @@ seed_kubelet_config() {
   CONFIG_SHA="$(sha256sum <"$KUBELET_CONFIG" | awk '{print $1}')"
 }
 lab2_records() { ls "$MOCK_STATE/root/var/lib/k8s-break-fix/kubelet-misconfig/" 2>/dev/null | tr '\n' ' '; }
+seed_apiserver_manifest() {
+  local root="$MOCK_STATE/root"
+  mkdir -p "$root/etc/kubernetes/manifests"
+  printf 'apiVersion: v1\nkind: Pod\nmetadata:\n  name: kube-apiserver\nspec:\n  containers:\n  - command:\n    - kube-apiserver\n    - --advertise-address=192.0.2.10\n    - --etcd-servers=https://127.0.0.1:2379\n    image: registry.k8s.io/kube-apiserver:v1.37.2\n' \
+    >"$root/etc/kubernetes/manifests/kube-apiserver.yaml"
+  chmod 600 "$root/etc/kubernetes/manifests/kube-apiserver.yaml"
+  APISERVER_MANIFEST="$root/etc/kubernetes/manifests/kube-apiserver.yaml"
+  APISERVER_SHA="$(sha256sum <"$APISERVER_MANIFEST" | awk '{print $1}')"
+}
+lab4_records() { ls -A "$MOCK_STATE/root/var/lib/k8s-break-fix/kube-apiserver-misconfig/" 2>/dev/null | tr '\n' ' '; }
