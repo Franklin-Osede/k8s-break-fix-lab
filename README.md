@@ -151,13 +151,13 @@ Kubernetes v1.37.2, containerd 2.2.1, Flannel):
 | kubelet-down | PASS, 14/14 stages, ~2m | 2026-12-21, `d465115` |
 | kubelet-misconfig | PASS, 14/14 stages, ~3m40s | 2026-12-22, `602d545` |
 | containerd-down | PASS, 14/14 stages, ~2m | 2026-12-23, `10df3a7` |
-| kube-apiserver-misconfig | drill added, first run pending | |
+| kube-apiserver-misconfig | PASS, 14/14 stages, ~3m15s | 2026-12-27, `754f1b2` |
 | cni-cross-node | PASS, 14/14 stages, ~1m35s | 2026-12-21, `d465115` |
 | service-no-endpoints | PASS, 14/14 stages, ~1m | 2026-12-21, `d465115` |
 | coredns-broken | PASS, 14/14 stages, ~1m40s | 2026-12-21, `d465115` |
 | service-wrong-targetport | PASS, 14/14 stages, ~50s | 2026-12-22, `602d545` |
-| readiness-probe-failing | PASS, 14/14 stages, ~1m07s | 2026-12-25, `65131ae` |
-| kube-proxy-broken | drill added, first run pending | |
+| readiness-probe-failing | PASS, 14/14 stages, ~1m40s | 2026-12-27, `754f1b2` |
+| kube-proxy-broken | PASS, 14/14 stages, ~1m30s | 2026-12-27, `754f1b2` |
 
 `drill.sh` contains the solution, so do not read it before practising a scenario. Only
 scenarios with a `drill.sh` and `verify.sh --once` can be self-tested; the others are
