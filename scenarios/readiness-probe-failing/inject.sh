@@ -145,10 +145,24 @@ client_refused() {
   grep -q "can't connect to remote host .*: Connection refused" <<<"$o"
 }
 
-# 4. Only mark the scenario active once the client is really refused.
+# Returns 0 once the rollout has settled in the broken state: the ONLY web pod
+# (none terminating) has the broken probe, is Running and is not Ready. Seen on
+# the real cluster (run readiness-probe-failing-20261227T113617Z): with the
+# Recreate strategy the Service has no endpoint while the old pod is gone and
+# the new one is still ContainerCreating, so wget is refused before the probe
+# has anything to do with it. A failed read is never "settled".
+broken_pod_settled() {
+  local o
+  o="$(kubectl -n "$NS" get pods -l app=web \
+    -o jsonpath='{range .items[*]}{.status.phase}|{.status.conditions[?(@.type=="Ready")].status}|{.metadata.deletionTimestamp}|{.spec.containers[0].readinessProbe.httpGet.path}{"\n"}{end}' 2>/dev/null)" || return 1
+  [[ "$o" == "Running|False||${BROKEN_PATH}" ]]
+}
+
+# 4. Only mark the scenario active once the broken pod runs, alone and not
+# Ready, and the client is really refused.
 deadline=$((SECONDS + TIMEOUT))
-until client_refused; do
-  ((SECONDS < deadline)) || fail "The probe was changed, but the break could not be confirmed (the client still reaches http://web, or kubectl exec failed)."
+until broken_pod_settled && client_refused; do
+  ((SECONDS < deadline)) || fail "The probe was changed, but the break could not be confirmed (the only web pod must be Running and not Ready, and http://web must refuse the client)."
   sleep 3
 done
 

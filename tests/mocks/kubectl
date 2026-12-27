@@ -37,6 +37,8 @@ Environment switches:
   svc-target            targetPort of Service web (default 80)
   probe-path            readiness probe path of Deployment web (default /); web is
                         Ready only while it is / or /index.html (Lab 9)
+  MOCK_WEB_STARTING=1   after the probe change the old web pod is still listed and
+                        the new one is Pending (Lab 9, Recreate rollout)
   MOCK_NO_PROBE=1       Deployment web has no readiness probe (and is Ready)
   API_DEPLOY=down       calls on Deployment web fail
   MOCK_APPLY_FAIL=1     "kubectl apply" fails and creates nothing (interrupted inject)
@@ -326,6 +328,10 @@ if "k8s-app=kube-proxy" in j and "spec.nodeName=" in j:
     out("" if node in excluded else "True\n")
 if a[:4] == ["get", "nodes", "-o", "name"]:
     out("".join("node/%s\n" % n for n in NODES))
+if "get pods -l app=web" in j and "deletionTimestamp" in j:
+    if os.environ.get("MOCK_WEB_STARTING"):
+        out("Pending|False||%s\nSucceeded|False||/\n" % probe_path)
+    out("Running|%s||%s\n" % (web_ready, probe_path))
 if "get pods -l app=web" in j and "podIP" in j:
     out("10.244.2.94")
 if "get service web" in j and "clusterIP" in j:

@@ -63,6 +63,11 @@ probe_path_is() {
     -o jsonpath='{.spec.template.spec.containers[0].readinessProbe.httpGet.path}')" || return 1
   [[ "$o" == "$1" ]]
 }
+probe_404_reported() {
+  local o
+  o="$(out_or_fail kubectl -n "$NS" describe pod -l app=web)" || return 1
+  grep -q 'HTTP probe failed with statuscode: 404' <<<"$o"
+}
 namespace_gone() {
   local o
   o="$(out_or_fail kubectl get namespace "$NS" --ignore-not-found -o name)" || return 1
@@ -103,6 +108,8 @@ diagnose() {
   expect_out "Ready: +false" "describe shows the endpoint as Ready: false"
 
   step D03 "Why the pod is not Ready"
+  # The first probe can hit nginx while it starts; the 404 comes one period later.
+  check_within 30 "the kubelet has reported the 404" probe_404_reported
   run "kubectl -n $NS describe pod -l app=web | grep -i readiness"
   expect_out "/healthz" "the readiness probe asks for /healthz"
   expect_out "Readiness probe failed: HTTP probe failed with statuscode: 404" "the kubelet reports: HTTP probe failed with statuscode 404"
