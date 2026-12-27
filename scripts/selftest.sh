@@ -44,8 +44,14 @@ require_no_active_injection
 grep -q -- '--once' "${DIR}/verify.sh" || die "${SCENARIO}/verify.sh does not support --once yet."
 
 # Control-plane scenarios get no node argument (same rule as random.sh).
+# They run on this machine (their default is its hostname), so that is the node
+# the report must name.
 TARGET=("$NODE")
-[[ "$(cat "${DIR}/target" 2>/dev/null || true)" == "control-plane" ]] && TARGET=()
+REPORT_NODE="$NODE"
+if [[ "$(cat "${DIR}/target" 2>/dev/null || true)" == "control-plane" ]]; then
+  TARGET=()
+  REPORT_NODE="$(hostname)"
+fi
 
 RUN_ID="${SCENARIO}-$(date -u +%Y%m%dT%H%M%SZ)"
 RUN_DIR="${STATE_DIR}/runs/${RUN_ID}"
@@ -120,7 +126,7 @@ emergency_reset() {
 write_report() {
   local overall=PASS node_info tmp
   grep -qE $'\t(FAIL|SKIPPED)\t' "$RESULTS" && overall=FAIL
-  node_info="$(kubectl get node "$NODE" -o jsonpath='{.status.nodeInfo.kubeletVersion} / {.status.nodeInfo.containerRuntimeVersion} / {.status.nodeInfo.osImage}' 2>/dev/null || echo unknown)"
+  node_info="$(kubectl get node "$REPORT_NODE" -o jsonpath='{.status.nodeInfo.kubeletVersion} / {.status.nodeInfo.containerRuntimeVersion} / {.status.nodeInfo.osImage}' 2>/dev/null || echo unknown)"
   # Written to a temporary file and renamed, so a half-written report can
   # never exist under the real name.
   tmp="${REPORT}.tmp"
@@ -130,7 +136,7 @@ write_report() {
     printf -- '- Scenario: %s\n' "$SCENARIO"
     printf -- '- Run: %s\n' "$RUN_ID"
     printf -- '- Revision: %s\n' "$REVISION"
-    printf -- '- Target node: %s\n' "$NODE"
+    printf -- '- Target node: %s\n' "$REPORT_NODE"
     printf -- '- Node: %s\n\n' "$node_info"
     printf '| Stage | Result | Detail |\n| --- | --- | --- |\n'
     while IFS=$'\t' read -r n r d; do printf '| %s | %s | %s |\n' "$n" "$r" "$d"; done <"$RESULTS"
@@ -158,7 +164,7 @@ on_interrupt() {
 }
 trap on_interrupt INT TERM
 
-printf 'Self-test %s (node %s)\n' "$SCENARIO" "$NODE"
+printf 'Self-test %s (node %s)\n' "$SCENARIO" "$REPORT_NODE"
 
 # --- Recovery path -----------------------------------------------------------
 recovery_ok=1

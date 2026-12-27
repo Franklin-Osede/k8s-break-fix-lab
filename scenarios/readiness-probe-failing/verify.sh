@@ -51,8 +51,12 @@ if ((ONCE == 1)); then
 fi
 while true; do
   reach=fail
-  # Not "| grep -q": with pipefail, grep exiting early can fail the pipeline.
-  grep -q 'Welcome to nginx' <<<"$(kubectl -n "$NS" exec client -- wget -qO- -T 3 "http://web/" 2>/dev/null || true)" && reach=ok
+  # kubectl exec (so wget) must exit 0 AND the page must be the nginx one: a
+  # partial page followed by a wget error is a failure.
+  if page="$(kubectl -n "$NS" exec client -- wget -qO- -T 3 "http://web/" 2>/dev/null)" &&
+    grep -q 'Welcome to nginx' <<<"$page"; then
+    reach=ok
+  fi
 
   # An API error is exit 2, never "0 endpoints" (which would read as not fixed).
   if ! slices="$(kubectl -n "$NS" get endpointslices -l kubernetes.io/service-name=web \

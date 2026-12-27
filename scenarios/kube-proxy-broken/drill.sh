@@ -97,6 +97,11 @@ affinity_is_injected() {
   o="$(out_or_fail current_affinity)" || return 1
   [[ -n "$o" ]] && same_json "$o" "$(injected_affinity "$NODE")"
 }
+no_ownership_mark() {
+  local o
+  o="$(out_or_fail current_owner)" || return 1
+  [[ -z "$o" ]]
+}
 no_affinity() {
   local o
   o="$(out_or_fail current_affinity)" || return 1
@@ -178,8 +183,11 @@ diagnose() {
 }
 
 fix() {
+  local owner_id
+  owner_id="$(current_owner)"
   step F01 "Remove the affinity"
-  run "kubectl -n kube-system patch daemonset kube-proxy --type json -p '$(remove_affinity_patch "$NODE")'"
+  check "the affinity carries this lab's ownership mark" test -n "$owner_id"
+  run "kubectl -n kube-system patch daemonset kube-proxy --type json -p '$(remove_affinity_patch "$NODE" "$owner_id")'"
   expect_ok "DaemonSet patched"
   check "the kube-proxy DaemonSet has no affinity" no_affinity
 
@@ -197,6 +205,7 @@ fix() {
 clean() {
   step C01 "Clean environment"
   check "the kube-proxy DaemonSet has no affinity" no_affinity
+  check "the kube-proxy DaemonSet has no ownership mark of this lab" no_ownership_mark
   check_within 120 "kube-proxy runs and is ready on every node" ds_on_every_node
   check "kube-proxy is Ready on ${NODE}" kube_proxy_ready_on_node
   check_within 120 "namespace ${NS} is gone" namespace_gone

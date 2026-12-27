@@ -24,6 +24,7 @@ export K8S_BREAK_FIX_LAB=1
 
 This scenario changes a cluster component (the `kube-proxy` DaemonSet in `kube-system`):
 `inject.sh` refuses to start if that DaemonSet already has an affinity, and `reset.sh`
-only removes the affinity if it is exactly the one `inject.sh` added. `inject.sh` refuses
+only removes the affinity if it is exactly the one `inject.sh` added and the DaemonSet
+carries the annotation `k8s-break-fix-lab/injection` that was added with it. `inject.sh` refuses
 to start while the namespace `break-fix-app` exists. After a manual fix and
 `scripts/random.sh check`, run `scripts/random.sh reset` (or `./reset.sh`) to remove it.

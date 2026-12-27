@@ -40,14 +40,11 @@ if kubectl get namespace "$NS" >/dev/null 2>&1; then
 fi
 # Only ever add an affinity to a DaemonSet that has none, so reset.sh can
 # remove exactly what was added. A failed read is an error, never "none".
-# resourceVersion and affinity come from ONE read; the patch below is applied
-# only if the DaemonSet is still at that resourceVersion.
-ds="$(read_daemonset)" || die "Cannot read the kube-proxy DaemonSet (is the API server reachable?)."
-rv="${ds%%$'\n'*}"
-aff=""
-[[ "$ds" == *$'\n'* ]] && aff="${ds#*$'\n'}"
-[[ "$rv" =~ ^[0-9]+$ ]] || die "Could not read the resourceVersion of the kube-proxy DaemonSet (got '${rv}')."
-[[ -z "$aff" ]] || die "The kube-proxy DaemonSet already has an affinity (${aff}); refusing to change it."
+# Everything comes from ONE read; the patch below is applied only if the
+# DaemonSet is still at that resourceVersion.
+read_daemonset || die "Cannot read the kube-proxy DaemonSet (is the API server reachable?)."
+[[ -z "$DS_AFF" ]] || die "The kube-proxy DaemonSet already has an affinity (${DS_AFF}); refusing to change it."
+[[ -z "$DS_OWNER" ]] || die "The kube-proxy DaemonSet still has the mark of an earlier injection (${OWNER_KEY}: ${DS_OWNER}). Run ./reset.sh ${NODE} first."
 ready="$(kube_proxy_ready_on "$NODE")" || die "Cannot list the kube-proxy pods."
 [[ "$ready" == True ]] || die "kube-proxy is not running and Ready on ${NODE}; refusing to inject."
 
@@ -59,14 +56,12 @@ fail() {
   die "$* Run ./reset.sh ${NODE} to restore."
 }
 
-# 1. The break: kube-proxy must not run on NODE. Record ownership first (an
-# interrupted inject then still lets reset.sh remove the affinity), then patch
-# only if nobody changed the DaemonSet since it was read.
-mkdir -p "$STATE_DIR"
-printf '%s\n' "$NODE" >"${OWNED_FILE}.tmp"
-mv -f "${OWNED_FILE}.tmp" "$OWNED_FILE"
+# 1. The break: kube-proxy must not run on NODE. The affinity and the ownership
+# mark go in one patch, applied only if nobody changed the DaemonSet since it
+# was read: a rejected patch leaves neither, so it never claims ownership.
+owner_id="$(date -u +%Y%m%dT%H%M%SZ)-$$-${RANDOM}"
 kubectl -n kube-system patch daemonset kube-proxy --type json \
-  -p "[{\"op\":\"test\",\"path\":\"/metadata/resourceVersion\",\"value\":\"${rv}\"},{\"op\":\"add\",\"path\":\"/spec/template/spec/affinity\",\"value\":$(injected_affinity "$NODE")}]" >/dev/null ||
+  -p "$(add_affinity_patch "$NODE" "$owner_id" "$DS_RV")" >/dev/null ||
   fail "Could not patch the kube-proxy DaemonSet (did it change since it was read?)."
 
 log "kube-proxy DaemonSet patched; waiting up to ${TIMEOUT}s for its pod on ${NODE} to go away."
@@ -152,7 +147,9 @@ cluster_ip="$(kubectl -n "$NS" get service web -o jsonpath='{.spec.clusterIP}')"
 # for the new name); a refused connection to 127.0.0.1 is NOT this break, so
 # wait it out. A kubectl/API error is never evidence either.
 pod_ok() {
-  grep -q 'Welcome to nginx' <<<"$(kubectl -n "$NS" exec client -- wget -qO- -T 3 "http://${web_ip}/" 2>/dev/null || true)"
+  local page
+  page="$(kubectl -n "$NS" exec client -- wget -qO- -T 3 "http://${web_ip}/" 2>/dev/null)" || return 1
+  grep -q 'Welcome to nginx' <<<"$page"
 }
 name_resolves() {
   grep -qE "^Address:[[:space:]]+${cluster_ip//./\\.}\$" \

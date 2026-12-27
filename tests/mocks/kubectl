@@ -15,6 +15,7 @@ Environment switches:
   MOCK_CA_DATA=x        the kubeconfig's certificate-authority-data (offline identity)
   proxy-affinity        affinity of DaemonSet kube-system/kube-proxy (JSON; absent = none);
                         kube-proxy runs on every node it does not exclude (Lab 10)
+  proxy-owner           value of its annotation k8s-break-fix-lab/injection (absent = none)
   API_DS=down           calls on DaemonSet kube-proxy fail
   proxy-rv              resourceVersion of DaemonSet kube-proxy (default 1, +1 per patch);
                         JSON Patch "test" ops on it or on the affinity are honoured
@@ -22,6 +23,8 @@ Environment switches:
                         resourceVersion read before fails)
   MOCK_AFF_STALE_READ=x reads of the DaemonSet return affinity x (a read taken
                         before somebody changed it); patches see the real one
+  MOCK_PARTIAL_PAGE=1   wget from the client prints the page, then fails (exit 1)
+  MOCK_CLUSTERIP_DOWN=1 the ClusterIP of web times out while the name answers
   MOCK_EXEC_DOWN=1      every "kubectl exec client" fails like an API error
   MOCK_WEB_LOCALHOST=1  "web" resolves to 127.0.0.1 in the client (upstream DNS
                         answer for the bare name, Lab 10 trap): connection refused
@@ -232,6 +235,12 @@ if "exec client" in j:
         if os.environ.get("WEB_ALWAYS_DOWN") or port != "80":
             sys.stderr.write("wget: can't connect to remote host (10.96.1.1): Connection refused\n")
             sys.exit(1)
+        if os.environ.get("MOCK_CLUSTERIP_DOWN") and "10.107.223.132" in j.split("wget")[-1]:
+            sys.stderr.write("wget: download timed out\n")
+            sys.exit(1)
+        if os.environ.get("MOCK_PARTIAL_PAGE"):
+            sys.stderr.write("wget: error getting response: Connection reset by peer\n")
+            out("<title>Welcome to nginx!</title>\n", 1)
         out("<title>Welcome to nginx!</title>\n")
     out("")
 if "rollout" in j or (a and a[0] == "wait"):
@@ -268,6 +277,9 @@ if os.environ.get("API_DS") == "down" and "daemonset kube-proxy" in j:
     refused()
 RVF = os.path.join(S, "proxy-rv")
 rv = open(RVF).read().strip() if os.path.exists(RVF) else "1"
+OWN = os.path.join(S, "proxy-owner")
+OWN_PATH = "/metadata/annotations/k8s-break-fix-lab~1injection"
+own = open(OWN).read() if os.path.exists(OWN) else ""
 aff_read = os.environ.get("MOCK_AFF_STALE_READ", proxy_aff)
 if "patch daemonset kube-proxy" in j and "--type json" in j:
     ops = json.loads(a[a.index("-p") + 1])
@@ -279,20 +291,29 @@ if "patch daemonset kube-proxy" in j and "--type json" in j:
             ok = op["value"] == actual
         elif op["path"] == "/spec/template/spec/affinity":
             ok = bool(proxy_aff) and json.loads(proxy_aff) == op["value"]
+        elif op["path"] == OWN_PATH:
+            ok = bool(own) and own == op["value"]
         else:
             ok = False
         if not ok:
             sys.stderr.write("The request is invalid: the server rejected our request due to an error in our request (test operation failed)\n")
             sys.exit(1)
     for op in ops:
+        if op["op"] == "test":
+            continue
+        if op["path"] not in (OWN_PATH, "/spec/template/spec/affinity"):
+            sys.exit("mock kubectl: unexpected patch path " + op["path"])
+        f = OWN if op["path"] == OWN_PATH else PROXY
         if op["op"] == "add":
-            open(PROXY, "w").write(json.dumps(op["value"], separators=(",", ":")))
-        elif op["op"] == "remove" and os.path.exists(PROXY):
-            os.remove(PROXY)
+            open(f, "w").write(op["value"] if f == OWN else json.dumps(op["value"], separators=(",", ":")))
+        elif op["op"] == "remove" and os.path.exists(f):
+            os.remove(f)
     open(RVF, "w").write(str(int(rv) + 1))
     out("daemonset.apps/kube-proxy patched\n")
 if "get daemonset kube-proxy" in j and "resourceVersion" in j:
-    out(rv + "\n" + aff_read)
+    out(rv + "\n" + (own + "\n" if "annotations" in j else "") + aff_read)
+if "get daemonset kube-proxy" in j and "annotations" in j:
+    out(own)
 if "get daemonset kube-proxy" in j and "affinity}" in j:
     out(aff_read)
 n_sched = len([n for n in NODES if n not in excluded])

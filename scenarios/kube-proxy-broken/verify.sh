@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Checks whether the kube-proxy-broken scenario has been fixed.
 # Three conditions, all required, twice in a row:
-#   1. from client (on [node]), http://web returns the nginx page,
+#   1. from client (on [node]), http://web AND the ClusterIP of Service web
+#      return the nginx page (wget must also exit 0: a partial page is not ok),
 #   2. kube-proxy runs and is Ready on [node],
 #   3. the kube-proxy DaemonSet schedules a pod on every node and all of them
 #      are updated and ready, so the fix also holds for future Services and
@@ -39,6 +40,19 @@ if [[ "$owner" != "$SCENARIO" ]]; then
   exit 2
 fi
 
+cluster_ip="$(kubectl -n "$NS" get service web -o jsonpath='{.spec.clusterIP}' 2>/dev/null)" && [[ -n "$cluster_ip" ]] || {
+  printf 'ERROR: cannot read the ClusterIP of Service web in %s.\n' "$NS" >&2
+  exit 2
+}
+
+# The whole request must work: kubectl exec (so wget) exits 0 AND the page is
+# the nginx one. A partial page followed by a wget error is a failure.
+page_ok() { # <host>
+  local page
+  page="$(kubectl -n "$NS" exec client -- wget -qO- -T 3 "http://$1/" 2>/dev/null)" || return 1
+  grep -q 'Welcome to nginx' <<<"$page"
+}
+
 passes=0
 need=2
 deadline=$((SECONDS + TIMEOUT))
@@ -47,9 +61,11 @@ if ((ONCE == 1)); then
   deadline=$SECONDS
 fi
 while true; do
-  reach=fail
-  # Not "| grep -q": with pipefail, grep exiting early can fail the pipeline.
-  grep -q 'Welcome to nginx' <<<"$(kubectl -n "$NS" exec client -- wget -qO- -T 3 "http://web/" 2>/dev/null || true)" && reach=ok
+  reach="cannot reach http://web"
+  if page_ok web; then
+    reach="reaches http://web but not its ClusterIP ${cluster_ip}"
+    page_ok "$cluster_ip" && reach=ok
+  fi
 
   # An API error is exit 2, never "no kube-proxy" (which would read as not fixed).
   if ! here="$(kube_proxy_ready_on "$NODE" 2>&1)" ||
@@ -67,7 +83,7 @@ while true; do
   if [[ "$reach" == ok && "$here" == True && "$everywhere" == yes ]]; then
     passes=$((passes + 1))
     if ((passes >= need)); then
-      printf 'RECOVERED: client reaches http://web, and kube-proxy is ready on %s and on all %s nodes.\n' "$NODE" "$total"
+      printf 'RECOVERED: client reaches http://web and its ClusterIP, and kube-proxy is ready on %s and on all %s nodes.\n' "$NODE" "$total"
       state_mark_recovered "$SCENARIO" "$NODE"
       exit 0
     fi
@@ -78,8 +94,8 @@ while true; do
   # Out of time, but only if the last check FAILED: a passing check always
   # gets to finish the stability run.
   if ((SECONDS >= deadline && passes == 0)); then
-    printf 'NOT FIXED: client %s http://web; kube-proxy on %s: %s; kube-proxy DaemonSet: %s of %s nodes scheduled, %s ready.\n' \
-      "$([[ "$reach" == ok ]] && echo reaches || echo "cannot reach")" "$NODE" "${here:-no pod}" \
+    printf 'NOT FIXED: client %s; kube-proxy on %s: %s; kube-proxy DaemonSet: %s of %s nodes scheduled, %s ready.\n' \
+      "${reach/#ok/reaches http://web}" "$NODE" "${here:-no pod}" \
       "${desired:-?}" "$total" "${ds_ready:-0}"
     exit 1
   fi

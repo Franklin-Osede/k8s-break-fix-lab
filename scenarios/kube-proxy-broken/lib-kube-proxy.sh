@@ -12,25 +12,56 @@ current_affinity() {
   kubectl -n kube-system get daemonset kube-proxy -o jsonpath='{.spec.template.spec.affinity}'
 }
 
-# One read of the DaemonSet: its resourceVersion on the first line, then its
-# affinity as JSON ("" if none). Fails if the API fails.
-read_daemonset() {
-  kubectl -n kube-system get daemonset kube-proxy \
-    -o jsonpath='{.metadata.resourceVersion}{"\n"}{.spec.template.spec.affinity}'
+# Ownership mark: an annotation on the DaemonSet itself, with an id unique to
+# each injection. inject.sh adds it IN THE SAME JSON Patch as the affinity, so
+# either both exist or neither does: a rejected patch claims nothing, and an
+# interrupted inject still leaves proof of what it added. There is no local
+# record. It is metadata of the DaemonSet, not of its pod template.
+# In a JSON Pointer the "/" of the key is written "~1".
+OWNER_KEY="k8s-break-fix-lab/injection"
+OWNER_PATH="/metadata/annotations/k8s-break-fix-lab~1injection"
+
+# The current ownership id ("" if none). Fails if the API fails.
+current_owner() {
+  kubectl -n kube-system get daemonset kube-proxy -o jsonpath="{.metadata.annotations.${OWNER_KEY}}"
 }
 
-# Ownership record on the control plane: written by inject.sh BEFORE it adds
-# the affinity (content: the node), removed by reset.sh once the affinity is
-# gone. reset.sh only removes an affinity this lab recorded adding, never an
-# identical one somebody else configured.
-# shellcheck disable=SC2034  # used by inject.sh and reset.sh
-OWNED_FILE="${STATE_DIR}/kube-proxy-broken-affinity"
+# ONE read of the DaemonSet into DS_RV (resourceVersion), DS_OWNER (ownership
+# id, "" if none) and DS_AFF (affinity as JSON, "" if none). Fails if the API
+# fails or the answer has no resourceVersion.
+# shellcheck disable=SC2034  # DS_* are used by inject.sh and reset.sh
+read_daemonset() {
+  local ds
+  ds="$(kubectl -n kube-system get daemonset kube-proxy \
+    -o jsonpath="{.metadata.resourceVersion}{\"\\n\"}{.metadata.annotations.${OWNER_KEY}}{\"\\n\"}{.spec.template.spec.affinity}")" || return 1
+  DS_RV="" DS_OWNER="" DS_AFF=""
+  {
+    IFS= read -r DS_RV || true
+    IFS= read -r DS_OWNER || true
+    IFS= read -r DS_AFF || true
+  } <<<"$ds"
+  [[ "$DS_RV" =~ ^[0-9]+$ ]]
+}
 
-# JSON Patch that removes the affinity only if it is still exactly the injected
-# one for node $1 (the "test" op makes the API reject the whole patch otherwise).
+# JSON Patch that adds the affinity for node $1 and the ownership id $2, only
+# if the DaemonSet is still at resourceVersion $3.
+add_affinity_patch() {
+  printf '[{"op":"test","path":"/metadata/resourceVersion","value":"%s"},{"op":"add","path":"%s","value":"%s"},{"op":"add","path":"/spec/template/spec/affinity","value":%s}]' \
+    "$3" "$OWNER_PATH" "$2" "$(injected_affinity "$1")"
+}
+
+# JSON Patch that removes the affinity and the ownership id, only if the id is
+# still $2 AND the affinity is still exactly the injected one for node $1 (a
+# failed "test" makes the API reject the whole patch).
 remove_affinity_patch() {
-  printf '[{"op":"test","path":"/spec/template/spec/affinity","value":%s},{"op":"remove","path":"/spec/template/spec/affinity"}]' \
-    "$(injected_affinity "$1")"
+  printf '[{"op":"test","path":"%s","value":"%s"},{"op":"test","path":"/spec/template/spec/affinity","value":%s},{"op":"remove","path":"/spec/template/spec/affinity"},{"op":"remove","path":"%s"}]' \
+    "$OWNER_PATH" "$2" "$(injected_affinity "$1")" "$OWNER_PATH"
+}
+
+# JSON Patch that removes only the ownership id, if it is still $1 (after a
+# manual fix that removed just the affinity).
+remove_owner_patch() {
+  printf '[{"op":"test","path":"%s","value":"%s"},{"op":"remove","path":"%s"}]' "$OWNER_PATH" "$1" "$OWNER_PATH"
 }
 
 # Returns 0 if two JSON documents are equal (key order does not matter).
