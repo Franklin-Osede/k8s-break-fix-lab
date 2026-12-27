@@ -40,7 +40,13 @@ if kubectl get namespace "$NS" >/dev/null 2>&1; then
 fi
 # Only ever add an affinity to a DaemonSet that has none, so reset.sh can
 # remove exactly what was added. A failed read is an error, never "none".
-aff="$(current_affinity)" || die "Cannot read the kube-proxy DaemonSet (is the API server reachable?)."
+# resourceVersion and affinity come from ONE read; the patch below is applied
+# only if the DaemonSet is still at that resourceVersion.
+ds="$(read_daemonset)" || die "Cannot read the kube-proxy DaemonSet (is the API server reachable?)."
+rv="${ds%%$'\n'*}"
+aff=""
+[[ "$ds" == *$'\n'* ]] && aff="${ds#*$'\n'}"
+[[ "$rv" =~ ^[0-9]+$ ]] || die "Could not read the resourceVersion of the kube-proxy DaemonSet (got '${rv}')."
 [[ -z "$aff" ]] || die "The kube-proxy DaemonSet already has an affinity (${aff}); refusing to change it."
 ready="$(kube_proxy_ready_on "$NODE")" || die "Cannot list the kube-proxy pods."
 [[ "$ready" == True ]] || die "kube-proxy is not running and Ready on ${NODE}; refusing to inject."
@@ -53,10 +59,15 @@ fail() {
   die "$* Run ./reset.sh ${NODE} to restore."
 }
 
-# 1. The break: kube-proxy must not run on NODE.
+# 1. The break: kube-proxy must not run on NODE. Record ownership first (an
+# interrupted inject then still lets reset.sh remove the affinity), then patch
+# only if nobody changed the DaemonSet since it was read.
+mkdir -p "$STATE_DIR"
+printf '%s\n' "$NODE" >"${OWNED_FILE}.tmp"
+mv -f "${OWNED_FILE}.tmp" "$OWNED_FILE"
 kubectl -n kube-system patch daemonset kube-proxy --type json \
-  -p "[{\"op\":\"add\",\"path\":\"/spec/template/spec/affinity\",\"value\":$(injected_affinity "$NODE")}]" >/dev/null ||
-  fail "Could not patch the kube-proxy DaemonSet."
+  -p "[{\"op\":\"test\",\"path\":\"/metadata/resourceVersion\",\"value\":\"${rv}\"},{\"op\":\"add\",\"path\":\"/spec/template/spec/affinity\",\"value\":$(injected_affinity "$NODE")}]" >/dev/null ||
+  fail "Could not patch the kube-proxy DaemonSet (did it change since it was read?)."
 
 log "kube-proxy DaemonSet patched; waiting up to ${TIMEOUT}s for its pod on ${NODE} to go away."
 deadline=$((SECONDS + TIMEOUT))

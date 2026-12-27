@@ -26,17 +26,25 @@ source "${DIR}/lib-kube-proxy.sh"
 require_lab_switch
 require_lab_context
 
-# 1. The DaemonSet. A failed read is an error, never "no affinity".
+# 1. The DaemonSet. A failed read is an error, never "no affinity". The
+# affinity is removed only if this lab recorded adding it for NODE AND it is
+# still exactly that one; the patch tests the value, so a concurrent change
+# makes the API reject it instead of being overwritten.
 aff="$(current_affinity)" || die "Cannot read the kube-proxy DaemonSet (is the API server reachable?); state not changed."
+owned=""
+[[ -f "$OWNED_FILE" ]] && owned="$(cat "$OWNED_FILE")"
 if [[ -z "$aff" ]]; then
   log "The kube-proxy DaemonSet has no affinity; nothing to undo there."
-elif same_json "$aff" "$(injected_affinity "$NODE")"; then
-  kubectl -n kube-system patch daemonset kube-proxy --type json \
-    -p '[{"op":"remove","path":"/spec/template/spec/affinity"}]' >/dev/null ||
-    die "Could not remove the injected affinity from the kube-proxy DaemonSet."
-  log "Injected affinity removed from the kube-proxy DaemonSet."
-else
+  rm -f "$OWNED_FILE"
+elif ! same_json "$aff" "$(injected_affinity "$NODE")"; then
   log "WARNING: the kube-proxy DaemonSet has an affinity that is not the injected one (${aff}); left untouched."
+elif [[ "$owned" != "$NODE" ]]; then
+  log "WARNING: the kube-proxy DaemonSet has the same affinity inject.sh adds, but this lab did not record adding it (${OWNED_FILE}); left untouched."
+else
+  kubectl -n kube-system patch daemonset kube-proxy --type json -p "$(remove_affinity_patch "$NODE")" >/dev/null ||
+    die "Could not remove the injected affinity (did the DaemonSet change since it was read?); left untouched."
+  rm -f "$OWNED_FILE"
+  log "Injected affinity removed from the kube-proxy DaemonSet."
 fi
 
 # 2. The namespace. A failed lookup is an error, never "nothing to restore".

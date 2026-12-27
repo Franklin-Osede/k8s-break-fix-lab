@@ -16,6 +16,12 @@ Environment switches:
   proxy-affinity        affinity of DaemonSet kube-system/kube-proxy (JSON; absent = none);
                         kube-proxy runs on every node it does not exclude (Lab 10)
   API_DS=down           calls on DaemonSet kube-proxy fail
+  proxy-rv              resourceVersion of DaemonSet kube-proxy (default 1, +1 per patch);
+                        JSON Patch "test" ops on it or on the affinity are honoured
+  MOCK_DS_CONCURRENT=1  the DaemonSet changes right after every read (test on the
+                        resourceVersion read before fails)
+  MOCK_AFF_STALE_READ=x reads of the DaemonSet return affinity x (a read taken
+                        before somebody changed it); patches see the real one
   MOCK_EXEC_DOWN=1      every "kubectl exec client" fails like an API error
   MOCK_WEB_LOCALHOST=1  "web" resolves to 127.0.0.1 in the client (upstream DNS
                         answer for the bare name, Lab 10 trap): connection refused
@@ -260,15 +266,35 @@ if "get service web" in j and "targetPort" in j:
 # DaemonSet kube-proxy (Lab 10)
 if os.environ.get("API_DS") == "down" and "daemonset kube-proxy" in j:
     refused()
+RVF = os.path.join(S, "proxy-rv")
+rv = open(RVF).read().strip() if os.path.exists(RVF) else "1"
+aff_read = os.environ.get("MOCK_AFF_STALE_READ", proxy_aff)
 if "patch daemonset kube-proxy" in j and "--type json" in j:
-    op = json.loads(a[a.index("-p") + 1])[0]
-    if op["op"] == "add":
-        open(PROXY, "w").write(json.dumps(op["value"], separators=(",", ":")))
-    elif os.path.exists(PROXY):
-        os.remove(PROXY)
+    ops = json.loads(a[a.index("-p") + 1])
+    for op in ops:
+        if op["op"] != "test":
+            continue
+        if op["path"] == "/metadata/resourceVersion":
+            actual = rv + ("-changed" if os.environ.get("MOCK_DS_CONCURRENT") else "")
+            ok = op["value"] == actual
+        elif op["path"] == "/spec/template/spec/affinity":
+            ok = bool(proxy_aff) and json.loads(proxy_aff) == op["value"]
+        else:
+            ok = False
+        if not ok:
+            sys.stderr.write("The request is invalid: the server rejected our request due to an error in our request (test operation failed)\n")
+            sys.exit(1)
+    for op in ops:
+        if op["op"] == "add":
+            open(PROXY, "w").write(json.dumps(op["value"], separators=(",", ":")))
+        elif op["op"] == "remove" and os.path.exists(PROXY):
+            os.remove(PROXY)
+    open(RVF, "w").write(str(int(rv) + 1))
     out("daemonset.apps/kube-proxy patched\n")
+if "get daemonset kube-proxy" in j and "resourceVersion" in j:
+    out(rv + "\n" + aff_read)
 if "get daemonset kube-proxy" in j and "affinity}" in j:
-    out(proxy_aff)
+    out(aff_read)
 n_sched = len([n for n in NODES if n not in excluded])
 if "get daemonset kube-proxy" in j and "desiredNumberScheduled}/" in j:
     out("%d/%d/%d" % (n_sched, n_sched, n_sched))

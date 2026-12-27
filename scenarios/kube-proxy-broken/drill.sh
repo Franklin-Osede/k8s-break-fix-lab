@@ -53,6 +53,21 @@ has_ready_endpoints() {
     -o jsonpath='{range .items[*].endpoints[*]}{.conditions.ready}{"\n"}{end}')" || return 1
   grep -q '^true$' <<<"$o"
 }
+# The EndpointSlice of web has port 80 and the web pod's IP as a ready
+# endpoint, so selector, port and readiness are all fine (Labs 6, 8, 9 ruled out).
+endpoint_is_web_pod_on_80() {
+  local o
+  o="$(out_or_fail kubectl -n "$NS" get endpointslices -l kubernetes.io/service-name=web \
+    -o jsonpath='{range .items[*]}{range .ports[*]}{.port}{" "}{end}|{range .endpoints[*]}{.addresses[0]}={.conditions.ready}{" "}{end}{"\n"}{end}')" || return 1
+  local line ports endpoints
+  while IFS= read -r line; do
+    [[ "$line" == *"|"* ]] || continue
+    ports=" ${line%%|*} "
+    endpoints=" ${line#*|} "
+    [[ "$ports" == *" 80 "* && "$endpoints" == *" ${WEB_IP}=true "* ]] && return 0
+  done <<<"$o"
+  return 1
+}
 no_kube_proxy_on_node() {
   local o
   o="$(out_or_fail kube_proxy_ready_on "$NODE")" || return 1
@@ -126,6 +141,7 @@ diagnose() {
   save_var WEB_IP "$web_ip"
   save_var OTHER "$other"
   save_var CLUSTER_IP "$cluster_ip"
+  WEB_IP="$web_ip"
 
   step D00 "The name and the Service IP"
   run "kubectl -n $NS exec client -- nslookup web.${NS}.svc.cluster.local"
@@ -140,7 +156,7 @@ diagnose() {
 
   step D02 "The endpoints"
   run "kubectl -n $NS get endpointslices -o wide"
-  check "the Service has a ready endpoint (selector, port and readiness are fine)" has_ready_endpoints
+  check "the endpoint is the web pod (${web_ip}), ready, on port 80 (selector, port and readiness are fine)" endpoint_is_web_pod_on_80
 
   step D03 "Who turns Services into rules"
   run "kubectl -n kube-system get pods -l k8s-app=kube-proxy -o wide"
@@ -163,7 +179,7 @@ diagnose() {
 
 fix() {
   step F01 "Remove the affinity"
-  run "kubectl -n kube-system patch daemonset kube-proxy --type json -p '[{\"op\":\"remove\",\"path\":\"/spec/template/spec/affinity\"}]'"
+  run "kubectl -n kube-system patch daemonset kube-proxy --type json -p '$(remove_affinity_patch "$NODE")'"
   expect_ok "DaemonSet patched"
   check "the kube-proxy DaemonSet has no affinity" no_affinity
 
