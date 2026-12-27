@@ -27,7 +27,8 @@ Environment switches:
   MOCK_CLUSTERIP_DOWN=1 the ClusterIP of web times out while the name answers
   MOCK_EXEC_DOWN=1      every "kubectl exec client" fails like an API error
   MOCK_WEB_LOCALHOST=1  "web" resolves to 127.0.0.1 in the client (upstream DNS
-                        answer for the bare name, Lab 10 trap): connection refused
+                        answer for the bare name, Labs 9 and 10 trap): connection refused
+  MOCK_DNS_STALE=1      one of the two CoreDNS pods still answers NXDOMAIN for web
   root/etc/kubernetes/manifests/kube-apiserver.yaml  if it has "- --etcd-server=",
                         the API server is down for every call (Lab 4)
   MOCK_NODE_READY=x     Ready status of every node (default: True, or False
@@ -208,6 +209,8 @@ if "exec client" in j and os.environ.get("MOCK_EXEC_DOWN"):
     sys.exit(1)
 if "exec client" in j:
     # Lab 10: no kube-proxy on the client's node (node01) -> no rules for web.
+    if "nslookup web.break-fix-app.svc.cluster.local 10.244.0.3" in j and os.environ.get("MOCK_DNS_STALE"):
+        out("Server:\t\t10.244.0.3\nAddress:\t10.244.0.3:53\n\n** server can't find web.break-fix-app.svc.cluster.local: NXDOMAIN\n", 1)
     if "nslookup web.break-fix-app.svc.cluster.local" in j:
         out("Server:\t\t10.96.0.10\nAddress:\t10.96.0.10:53\n\nName:\tweb.break-fix-app.svc.cluster.local\nAddress: 10.107.223.132\n")
     if "node01" in excluded and "wget" in j:
@@ -230,9 +233,12 @@ if "exec client" in j:
         # to targetPort; "host:port" means a direct call to that port.
         explicit = re.search(r"[0-9a-z.]:([0-9]+)", j.split("wget")[-1])
         port = explicit.group(1) if explicit else target
+        if not web_ready and os.environ.get("MOCK_WEB_LOCALHOST") and not explicit:
+            sys.stderr.write("wget: can't connect to remote host (127.0.0.1): Connection refused\n")
+            sys.exit(1)
         # No ready endpoint (Lab 9): the Service name refuses.
         if not web_ready and not explicit and re.search(r"\bweb\b", j.split("wget")[-1]):
-            sys.stderr.write("wget: can't connect to remote host (10.96.1.1): Connection refused\n")
+            sys.stderr.write("wget: can't connect to remote host (10.107.223.132): Connection refused\n")
             sys.exit(1)
         if os.environ.get("WEB_ALWAYS_DOWN") or port != "80":
             sys.stderr.write("wget: can't connect to remote host (10.96.1.1): Connection refused\n")
@@ -263,6 +269,8 @@ if "patch configmap coredns" in j:
 if "k8s-app=kube-dns" in j and "restartCount" in j:
     crashed = not dns_ok and not os.environ.get("COREDNS_NEVER_CRASHES")
     out("2\n2\n" if crashed else "0\n0\n")
+if "k8s-app=kube-dns" in j and "podIP" in j:
+    out("10.244.0.2\n10.244.0.3\n")
 if "service-name=kube-dns" in j:
     out("" if not dns_ok else "true\ntrue\n")
 # Service web (Lab 8: targetPort)

@@ -184,6 +184,26 @@ other_worker_node() {
     awk -v skip="$skip" '$1 != skip && $2 == "True" { print $1; exit }'
 }
 
+# Returns 0 if EVERY CoreDNS pod resolves <service>.<ns>.svc.cluster.local to
+# <cluster-ip>, asked one by one from the pod "client" in <ns>. Seen on the real
+# cluster (runs kube-proxy-broken-20261227T094129Z and
+# readiness-probe-failing-20261227T115938Z): shortly after a Service is
+# created, its short name can still resolve to 127.0.0.1 (the upstream answer
+# for the bare name), even after it worked once. Hypothesis (UNVERIFIED): one
+# CoreDNS replica still caches NXDOMAIN while the other already knows the name.
+# A failed read, or no CoreDNS pod, is never "resolves".
+service_resolves_everywhere() { # <ns> <service> <cluster-ip>
+  local ips ip o
+  ips="$(kubectl -n kube-system get pods -l k8s-app=kube-dns \
+    -o jsonpath='{range .items[*]}{.status.podIP}{"\n"}{end}' 2>/dev/null)" || return 1
+  [[ -n "$ips" ]] || return 1
+  for ip in $ips; do
+    # busybox nslookup may exit non-zero although it printed the address.
+    o="$(kubectl -n "$1" exec client -- nslookup "$2.$1.svc.cluster.local" "$ip" 2>/dev/null </dev/null || true)"
+    grep -qE "^Address:[[:space:]]+${3//./\\.}\$" <<<"$o" || return 1
+  done
+}
+
 # Prints the node's Ready condition status: True, False or Unknown.
 node_ready_status() {
   kubectl get node "$1" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}'

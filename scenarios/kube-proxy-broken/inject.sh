@@ -139,8 +139,8 @@ cluster_ip="$(kubectl -n "$NS" get service web -o jsonpath='{.spec.clusterIP}')"
   fail "Could not read the ClusterIP of Service web."
 
 # 3. Only mark the scenario active on evidence of exactly this break: the web
-# pod answers directly (app and pod network are fine), the full name resolves
-# to the ClusterIP, and both the ClusterIP and the name "web" time out (no
+# pod answers directly (app and pod network are fine), every CoreDNS pod
+# resolves the full name to the ClusterIP, and both the ClusterIP and the name "web" time out (no
 # rule on this node). Seen on the real cluster: right after the Service is
 # created, "web" can briefly resolve to 127.0.0.1 (the upstream DNS answers
 # the bare name "web." with 127.0.0.1, and CoreDNS may still cache NXDOMAIN
@@ -151,15 +151,11 @@ pod_ok() {
   page="$(kubectl -n "$NS" exec client -- wget -qO- -T 3 "http://${web_ip}/" 2>/dev/null)" || return 1
   grep -q 'Welcome to nginx' <<<"$page"
 }
-name_resolves() {
-  grep -qE "^Address:[[:space:]]+${cluster_ip//./\\.}\$" \
-    <<<"$(kubectl -n "$NS" exec client -- nslookup "web.${NS}.svc.cluster.local" 2>/dev/null || true)"
-}
 times_out() { # <host>
   grep -qx 'wget: download timed out' <<<"$(kubectl -n "$NS" exec client -- wget -qO- -T 3 "http://$1/" 2>&1 || true)"
 }
 deadline=$((SECONDS + TIMEOUT))
-until pod_ok && name_resolves && times_out "$cluster_ip" && times_out web; do
+until pod_ok && service_resolves_everywhere "$NS" web "$cluster_ip" && times_out "$cluster_ip" && times_out web; do
   ((SECONDS < deadline)) || fail "Could not confirm the break (the web pod must answer directly, web.${NS}.svc.cluster.local resolve to ${cluster_ip}, and both ${cluster_ip} and web time out)."
   sleep 3
 done

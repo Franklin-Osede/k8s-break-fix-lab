@@ -131,18 +131,23 @@ until client_reaches_web; do
 done
 log "Baseline OK: client on ${NODE} reaches http://web (pod on ${OTHER})."
 
+cluster_ip="$(kubectl -n "$NS" get service web -o jsonpath='{.spec.clusterIP}')" && [[ -n "$cluster_ip" ]] ||
+  fail "Could not read the ClusterIP of Service web."
+
 # 3. The break: the readiness probe asks for a path nginx does not serve.
 kubectl -n "$NS" patch deployment web --type json \
   -p "[{\"op\":\"replace\",\"path\":\"/spec/template/spec/containers/0/readinessProbe/httpGet/path\",\"value\":\"${BROKEN_PATH}\"}]" >/dev/null ||
   fail "Could not patch the web Deployment."
 
 # Returns 0 only on positive evidence that the break works: wget ran in the
-# client and the Service refused the connection (the wording seen on the real
-# cluster). A kubectl exec or API error is never evidence of the break.
+# client and the ClusterIP refused the connection (the wording seen on the real
+# cluster). A refusal by 127.0.0.1 is a DNS answer, not this break (run
+# readiness-probe-failing-20261227T115938Z), and a kubectl exec or API error is
+# never evidence.
 client_refused() {
   local o
   o="$(kubectl -n "$NS" exec client -- wget -qO- -T 3 "http://web/" 2>&1 || true)"
-  grep -q "can't connect to remote host .*: Connection refused" <<<"$o"
+  grep -qF "can't connect to remote host (${cluster_ip}): Connection refused" <<<"$o"
 }
 
 # Returns 0 once the rollout has settled in the broken state: the ONLY web pod
@@ -159,10 +164,10 @@ broken_pod_settled() {
 }
 
 # 4. Only mark the scenario active once the broken pod runs, alone and not
-# Ready, and the client is really refused.
+# Ready, the name resolves on every CoreDNS pod, and the ClusterIP refuses.
 deadline=$((SECONDS + TIMEOUT))
-until broken_pod_settled && client_refused; do
-  ((SECONDS < deadline)) || fail "The probe was changed, but the break could not be confirmed (the only web pod must be Running and not Ready, and http://web must refuse the client)."
+until broken_pod_settled && service_resolves_everywhere "$NS" web "$cluster_ip" && client_refused; do
+  ((SECONDS < deadline)) || fail "The probe was changed, but the break could not be confirmed (the only web pod must be Running and not Ready, web must resolve to ${cluster_ip}, and ${cluster_ip} must refuse the client)."
   sleep 3
 done
 
