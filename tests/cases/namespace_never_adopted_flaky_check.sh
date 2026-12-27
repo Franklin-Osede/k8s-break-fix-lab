@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# The existence check fails transiently, so inject goes on: the exclusive
-# create must still refuse the foreign namespace, and reset must not delete it.
+# The existence check says "not there", but somebody creates the namespace right
+# after it, so inject goes on: the exclusive create must still refuse it, and
+# reset must not delete it.
 source "$(dirname "$0")/_lib.sh"
 seed_corefile
 printf '' >"$MOCK_STATE/ns"   # exists, no scenario label
-rc=0; NS_CHECK=fail "$R/scenarios/coredns-broken/inject.sh" || rc=$?
+rc=0; NS_CHECK=absent "$R/scenarios/coredns-broken/inject.sh" || rc=$?
 expect_ne "$rc" 0 "inject refused"
 expect_eq "$(cat "$MOCK_STATE/ns")" "" "foreign namespace not labelled"
 expect_eq "$(corefile_sha)" "$ORIG_SHA" "CoreDNS untouched"

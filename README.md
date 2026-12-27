@@ -182,18 +182,41 @@ tests/run.sh coredns    # only cases whose name contains "coredns"
 TEST_JOBS=1 tests/run.sh # one at a time (default: 4 at the same time)
 ```
 
-Current cases: interrupted CoreDNS injection; inject → reset → reset; reset with the API
-down; a failed namespace lookup during reset (Labs 5 and 7); a failed verify during reset
-(the namespace is kept so the next reset checks again); an existing namespace that must
-never be adopted, also when the existence check is flaky; a verify whose first passing
-check lands at the deadline; and `selftest-local.sh` stopping at the first failure and
-never copying an old report; Lab 5 probe pods never deleting pods the lab did not
-create; another cluster with the same context name being refused; the runner failing
-when no case runs; Lab 2 inject waiting for NotReady, its reset cleaning up after a manual
-fix, an inject interrupted after any line being recoverable, its verify finishing the stability window, and drill step D03 only accepting the kubelet error for the configured path written after the config swap (and failing when journalctl fails, also after printing a valid line, or the swap time is missing), and its reset clearing the records left by an interrupted removal so the next inject can start; Lab 8 inject → reset → reset, a
-failed verify keeping the namespace, and an unreadable Service being an error; Lab 3 verify never deleting pods it did not create and answering at once with `--once`, and drill step D03 only accepting the kubelet's containerd.sock error written after containerd stopped (and failing when journalctl fails, also after printing a valid line, or the stop time is unknown); and Lab 9 inject → reset → reset, a failed verify keeping the namespace, an unreadable Deployment being an error, a removed readiness probe not counting as a fix, a manual fix with another valid path being left untouched, `verify --once`, an inject interrupted before the workload exists being recoverable by reset, a kubectl exec error after the probe change never marking the injection active, and inject waiting until the pod with the broken probe is the only one and Running, every CoreDNS pod resolves the name (one without an IP counts as not checked) and the ClusterIP itself (not 127.0.0.1) refuses, nginx answers directly with its page and with 404 for the probe path (an app that is down is not this break), and a partial page never counting as a working baseline; the cluster identity being checked offline from the kubeconfig's CA fingerprint while the API server is down (refusing another CA or a missing fingerprint, and following a rebuilt cluster once it is registered anew); the self-test skipping its emergency reset when inject refused before changing anything; Lab 4 inject refusing without a verified CA fingerprint and marking itself active only when the API server fails on the bad flag, its reset working with the API server down, an inject or a reset interrupted after any line being recoverable, and `verify --once`; and Lab 10 inject → reset → reset, inject refusing a kube-proxy DaemonSet that already has an affinity, reset removing only the exact injected affinity and only if the DaemonSet carries the ownership mark this lab recorded (any other mark proves nothing, and the text of an annotation never reaches a command line; added in the same patch, so a rejected patch never claims ownership, and removed also after a manual fix) and the DaemonSet's spec has not changed since (its generation; otherwise an identical affinity could be somebody else's), inject and reset never overwriting a concurrent change to the DaemonSet (JSON Patch test), an unreadable DaemonSet being an error, a failed verify keeping the namespace, an interrupted inject being recoverable, a kubectl exec error or a refused connection to 127.0.0.1 (the name briefly resolving to the upstream DNS answer) never marking the injection active, kube-proxy being required on every node, and the ClusterIP having to answer as well as the name; Labs 9 and 10 verify rejecting a partial page followed by a wget error; and the self-test report naming the control-plane machine for control-plane scenarios. Labs 5 to 8 inject never marking itself active on a kubectl exec error or (Labs 6 and 8) a refusal by 127.0.0.1; Labs 6, 7 and 8 reset deleting a namespace whose workload is incomplete; Lab 5 keeping its port record when iptables cannot be read, and every cut point around its rule being recoverable; Labs 6, 7 and 8 never overwriting a concurrent change; Lab 6 inject → reset → reset, a failed verify keeping the namespace and an unreadable Service being an error; Lab 7 restarting CoreDNS, and Lab 2 the kubelet, after a reset interrupted before the restart; Lab 8 accepting a targetPort by name; Labs 1 and 3 starting a service only while their injection is pending; Lab 4 verify finishing its stability window at the deadline; and every `verify.sh` taking the lab lock, so an old check can never mark a new injection as recovered. One safety contract for inject, reset and the drills' fix phase: a patch tests the value it read, so a concurrent change is kept and the script stops; the shared namespace is deleted by UID and only with the mark recorded for that injection; Lab 5's firewall rule has a comment unique to the injection; a reset marks the state as recovered only after its cleanup; the test pods of Labs 3 and 5 are recorded, so pods left by a failed cleanup are deleted by the next verify; and an answer counts only if its command also exits 0. `selftest-local.sh` stops if a VM's clock is off. Every failure-handling fix gets a case here, and the case must fail
-against the old code. Every scenario must prove it cannot change or delete resources it
-did not create.
+Every fix to failure handling gets a case, and the case must fail against the old code.
+Every scenario must prove that it cannot change or delete resources it did not create.
+
+What the cases protect in every scenario it applies to:
+
+| Protection | Scenarios |
+| --- | --- |
+| `inject.sh` goes active only on evidence of exactly its own break; an API error, a partial answer or a refusal by 127.0.0.1 is no evidence | all |
+| An answer counts only if its command also exits 0 | all with a traffic or API check |
+| A change somebody makes meanwhile is kept: patches test the value they read, and a rejected patch stops the script | coredns-broken, service-\*, readiness-probe-failing, kube-proxy-broken |
+| The shared namespace is deleted only with the recorded mark and UID, never one that took its name | the six client/web scenarios |
+| An interrupted inject or reset is finished by the next reset | kubelet-misconfig, kube-apiserver-misconfig, the six client/web scenarios |
+| A failed lookup is an error, never "nothing there", and keeps the records | all |
+| The state says recovered only after the cleanup; if the check fails, the namespace stays | the six client/web scenarios |
+| `verify.sh` takes the lab lock, so an old check never marks a new injection as recovered | all |
+
+What they protect in one scenario:
+
+| Scenario | Protection |
+| --- | --- |
+| kubelet-down, containerd-down | `reset.sh` starts the service only while the injection is pending |
+| containerd-down, cni-cross-node | Test pods are recorded: those left by a failed cleanup are deleted later, other pods never |
+| kubelet-misconfig, containerd-down | The drill accepts only journal lines written after the injection |
+| kubelet-misconfig | A manual fix clears the records; the kubelet is restarted after an interrupted reset |
+| kube-apiserver-misconfig | Works with the API server down: the cluster is identified offline by its CA fingerprint |
+| cni-cross-node | Only the firewall rule with this injection's unique comment is removed |
+| coredns-broken | `inject.sh` waits for the crash; other valid changes to the Corefile are kept |
+| service-wrong-targetport | A `targetPort` given by name is a valid fix |
+| readiness-probe-failing | Removing the probe is not a fix; another valid path is |
+| kube-proxy-broken | The affinity is removed only with the recorded mark and an unchanged spec; every node needs kube-proxy |
+
+And in the tools: another cluster with the same context name is refused; `selftest.sh` names
+the right node and skips its emergency reset when inject changed nothing;
+`selftest-local.sh` stops at the first failure, never copies an old report and refuses to
+start if a VM's clock is off; the runner fails when no case runs.
 
 ### Exam terminal setup
 

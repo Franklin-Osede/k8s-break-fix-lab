@@ -35,9 +35,7 @@ OTHER="$(other_worker_node "$NODE")"
 [[ -n "$OTHER" ]] || die "No other Ready worker node found; this scenario needs two workers."
 require_worker_node "$OTHER"
 
-if kubectl get namespace "$NS" >/dev/null 2>&1; then
-  die "Namespace ${NS} already exists (from an earlier run). Run 'scripts/random.sh reset' or that scenario's reset.sh first."
-fi
+require_namespace_absent "$NS"
 # Only ever add an affinity to a DaemonSet that has none, so reset.sh can
 # remove exactly what was added. A failed read is an error, never "none".
 # Everything comes from ONE read; the patch below is applied only if the

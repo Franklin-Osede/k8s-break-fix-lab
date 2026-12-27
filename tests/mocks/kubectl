@@ -18,7 +18,9 @@ Environment switches:
   MOCK_READYZ_FAIL=1    /readyz prints ok, but kubectl exits 1
   MOCK_DEPLOY_CONCURRENT=1  the probe path becomes /index.html right before every patch
   MOCK_SVC_DRIFT=1      the selector of Service web becomes app=other after every patch
-  NS_CHECK=fail         only the plain "get namespace break-fix-app" check fails
+  NS_CHECK=fail         only inject's check whether the namespace exists fails
+  NS_CHECK=absent       that check says "not there" (somebody creates it right after)
+  MOCK_NS_CREATE_LOST=1 the namespace is created, but kubectl create reports an error
   COREDNS_NEVER_CRASHES=1  names fail, but no CoreDNS pod ever restarts
   MOCK_CLUSTER_UID=x    the kube-system namespace UID (cluster identity)
   MOCK_CA_DATA=x        the kubeconfig's certificate-authority-data (offline identity)
@@ -116,9 +118,11 @@ PODS = os.path.join(S, "pods")
 os.makedirs(PODS, exist_ok=True)
 
 ns_exists = os.path.exists(NS)
-# NS_CHECK=fail: the plain existence check ("kubectl get namespace break-fix-app")
-# fails transiently, as in a flaky API; other namespace calls still work.
-if os.environ.get("NS_CHECK") == "fail" and a[:3] == ["get", "namespace", "break-fix-app"] and len(a) == 3:
+# The existence check of inject ("get namespace break-fix-app", plain or -o name).
+NS_CHECKED = a[:3] == ["get", "namespace", "break-fix-app"] and (len(a) == 3 or a[3:] == ["--ignore-not-found", "-o", "name"])
+if os.environ.get("NS_CHECK") == "absent" and NS_CHECKED:
+    out("", 1 if len(a) == 3 else 0)
+if os.environ.get("NS_CHECK") == "fail" and NS_CHECKED:
     refused()
 owner = open(NS).read() if ns_exists else ""
 NSU, NSM = os.path.join(S, "ns-uid"), os.path.join(S, "ns-mark")
@@ -190,14 +194,20 @@ if a[:2] == ["create", "-f"]:
         open(NS, "w").write(m.group(1) if m else "")
         m = re.search(r'k8s-break-fix-lab/injection: "([^"]+)"', doc)
         open(NSM, "w").write(m.group(1) if m else "")
-        open(NSU, "w").write("uid-ns-%d" % os.getpid())
-        out("namespace/break-fix-app created\n")
+        ns_uid = "uid-ns-%d" % os.getpid()
+        open(NSU, "w").write(ns_uid)
+        if os.environ.get("MOCK_NS_CREATE_LOST"):
+            sys.stderr.write("Unable to connect to the server: net/http: TLS handshake timeout\n")
+            sys.exit(1)
+        out(ns_uid if "jsonpath" in j else "namespace/break-fix-app created\n")
     out("")
 if "get namespace" in j:
     if not ns_exists:
         out("", 0 if "--ignore-not-found" in j else 1)
     if "{.metadata.uid}|{.metadata.labels" in j:
         out("%s|%s|%s" % (ns_uid, owner, ns_mark))
+    if "lab/injection} {.metadata.uid}" in j:
+        out(ns_mark + " " + ns_uid)
     if "{.metadata.uid}|{.metadata.deletionTimestamp}" in j:
         out(ns_uid + "|")
     if "{.metadata.uid}" in j:

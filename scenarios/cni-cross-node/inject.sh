@@ -35,9 +35,7 @@ lab_ssh "$NODE" 'ip -d link show flannel.1 2>/dev/null | grep -q vxlan' ||
 # The namespace is shared by the scenarios that start from "client cannot reach
 # web". Never reuse or delete one that is already there: it belongs to an
 # earlier run, which its own reset.sh must clean up first.
-if kubectl get namespace "$NS" >/dev/null 2>&1; then
-  die "Namespace ${NS} already exists (from an earlier run). Run 'scripts/random.sh reset' or that scenario's reset.sh first."
-fi
+require_namespace_absent "$NS"
 
 # Record the attempt BEFORE changing anything, so reset.sh can clean up even
 # after an interrupted injection.

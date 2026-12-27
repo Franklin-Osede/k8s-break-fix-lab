@@ -33,9 +33,7 @@ require_worker_node "$OTHER"
 
 # The namespace is shared by the scenarios that start from "client cannot reach
 # web". Never reuse or delete one that is already there.
-if kubectl get namespace "$NS" >/dev/null 2>&1; then
-  die "Namespace ${NS} already exists (from an earlier run). Run 'scripts/random.sh reset' or that scenario's reset.sh first."
-fi
+require_namespace_absent "$NS"
 
 # Record the attempt BEFORE changing anything.
 state_write "$SCENARIO" "$NODE" injecting

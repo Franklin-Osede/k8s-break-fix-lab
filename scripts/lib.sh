@@ -158,23 +158,58 @@ require_control_plane_node() {
 }
 
 # --- The shared namespace of the client/web scenarios -------------------------
-# Ownership needs more than a name and a label. Each injection writes a unique
-# mark to NS_MARK_FILE and then creates the namespace with that mark as an
-# annotation, in one exclusive operation: `kubectl create` fails if the
-# namespace already exists (or the API does not answer), so an existing one is
-# never adopted. A reset only acts on a namespace that carries the recorded
-# mark, and deletes it by UID, so one that took its name meanwhile is safe.
-NS_MARK_FILE="${STATE_DIR}/namespace-mark"
+# Ownership needs more than a name and a label. Each injection creates the
+# namespace with a unique mark (an annotation) in one exclusive operation:
+# `kubectl create` fails if it already exists, so one is never adopted. Mark AND
+# UID are then recorded together, and every reset needs both to match. A
+# namespace that took the name has another UID, even with everything else copied.
+#   NS_RECORD_FILE   "<mark> <uid>" of the namespace this lab created last. A new
+#                    attempt never touches it until its own creation succeeded.
+#   NS_PENDING_FILE  "<mark>" of a creation whose result is not known yet
+#                    (interrupted, or the API's answer was lost).
+NS_RECORD_FILE="${STATE_DIR}/namespace-record"
+NS_PENDING_FILE="${STATE_DIR}/namespace-pending"
 
 # A unique id for something this lab creates. Letters, digits and "-" only.
 new_mark() { printf '%s-%s-%s' "$(date -u +%Y%m%dT%H%M%SZ)" "$$" "$RANDOM"; }
 
+# Writes file <file> with one line, whole or not at all.
+write_record() { # <file> <line>
+  mkdir -p "$STATE_DIR" && printf '%s\n' "$2" >"$1.tmp" && mv -f "$1.tmp" "$1"
+}
+
+# Refuses if the namespace exists, and also if that cannot be read: "could not
+# look" is never "not there".
+require_namespace_absent() { # <ns>
+  local o
+  o="$(kubectl get namespace "$1" --ignore-not-found -o name)" ||
+    die "Cannot check whether namespace $1 exists (is the API server reachable?); nothing changed."
+  [[ -z "$o" ]] ||
+    die "Namespace $1 already exists (from an earlier run). Run 'scripts/random.sh reset' or that scenario's reset.sh first."
+}
+
+# Settles a creation whose result is not known: if the namespace carries the
+# pending mark, it is ours and is recorded with its UID; otherwise the creation
+# never happened. Returns 1 if the namespace cannot be read (still pending).
+settle_pending_namespace() { # <ns>
+  local pending info
+  [[ -f "$NS_PENDING_FILE" ]] || return 0
+  pending="$(cat "$NS_PENDING_FILE")" || return 1
+  info="$(kubectl get namespace "$1" --ignore-not-found \
+    -o jsonpath='{.metadata.annotations.k8s-break-fix-lab/injection} {.metadata.uid}')" || return 1
+  if [[ -n "$pending" && "$info" == "$pending "?* ]]; then
+    write_record "$NS_RECORD_FILE" "$info" || return 1
+  fi
+  rm -f "$NS_PENDING_FILE"
+}
+
 create_owned_namespace() {
-  local ns="$1" scenario="$2" mark
+  local ns="$1" scenario="$2" mark uid
+  settle_pending_namespace "$ns" || return 1
   mark="$(new_mark)"
-  mkdir -p "$STATE_DIR" || return 1
-  printf '%s\n' "$mark" >"${NS_MARK_FILE}.tmp" && mv -f "${NS_MARK_FILE}.tmp" "$NS_MARK_FILE" || return 1
-  kubectl create -f - >/dev/null <<YAML
+  write_record "$NS_PENDING_FILE" "$mark" || return 1
+  uid="$(
+    kubectl create -f - -o jsonpath='{.metadata.uid}' <<YAML
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -185,6 +220,14 @@ metadata:
   annotations:
     k8s-break-fix-lab/injection: "${mark}"
 YAML
+  )" || {
+    # Refused, or created and the answer lost? Look; if that fails too, the
+    # attempt stays pending and the next reset settles it.
+    settle_pending_namespace "$ns" || true
+    return 1
+  }
+  [[ "$uid" =~ ^[A-Za-z0-9-]+$ ]] || return 1
+  write_record "$NS_RECORD_FILE" "$mark $uid" && rm -f "$NS_PENDING_FILE"
 }
 
 # Prints the first Ready worker node other than the given one (empty if none).
@@ -242,18 +285,20 @@ client_error_is() { # <ns> <host> <line>
 }
 
 # ONE read of namespace <ns>. Sets NS_STATE to "absent", "ours" (it has this
-# scenario's label and the mark of this lab's last injection) or "foreign"
+# scenario's label, and its mark AND its UID are the recorded ones) or "foreign"
 # (another label; logged), and NS_UID. A failed lookup is an error, never
-# "absent". This scenario's label without the recorded mark is an error too:
-# ownership cannot be proven, so nothing is touched.
+# "absent". This scenario's label without the recorded mark and UID is an error
+# too: ownership cannot be proven, so nothing is touched.
 read_scenario_namespace() { # <ns> <scenario>
   local info label mark
   NS_STATE=absent NS_UID=""
+  settle_pending_namespace "$1" ||
+    die "Cannot read namespace $1 (is the API server reachable?); state not changed."
   info="$(kubectl get namespace "$1" --ignore-not-found \
     -o jsonpath='{.metadata.uid}|{.metadata.labels.k8s-break-fix-lab/scenario}|{.metadata.annotations.k8s-break-fix-lab/injection}')" ||
     die "Cannot read namespace $1 (is the API server reachable?); state not changed."
   if [[ -z "$info" ]]; then
-    rm -f "$NS_MARK_FILE"
+    rm -f "$NS_RECORD_FILE"
     return 0
   fi
   IFS='|' read -r NS_UID label mark <<<"$info"
@@ -263,8 +308,8 @@ read_scenario_namespace() { # <ns> <scenario>
     log "Namespace $1 exists but was not created by $2 (label: '${label:-none}'); left untouched."
     return 0
   fi
-  [[ -n "$mark" && "$mark" == "$(cat "$NS_MARK_FILE" 2>/dev/null)" ]] ||
-    die "Namespace $1 has the label of $2 but not the mark this lab recorded (${NS_MARK_FILE}); left untouched. If it is not somebody else's, delete it yourself: kubectl delete namespace $1"
+  [[ -n "$mark" && "$mark $NS_UID" == "$(cat "$NS_RECORD_FILE" 2>/dev/null)" ]] ||
+    die "Namespace $1 has the label of $2 but is not the one this lab recorded (mark and UID in ${NS_RECORD_FILE}); left untouched. If it is not somebody else's, delete it yourself: kubectl delete namespace $1"
   # shellcheck disable=SC2034  # used by the reset.sh scripts
   NS_STATE=ours
 }
@@ -289,7 +334,7 @@ JSON
     ((SECONDS < deadline)) || die "Namespace $1 was not deleted within $3s."
     sleep 1
   done
-  rm -f "$NS_MARK_FILE"
+  rm -f "$NS_RECORD_FILE"
   log "Namespace $1 deleted."
 }
 
