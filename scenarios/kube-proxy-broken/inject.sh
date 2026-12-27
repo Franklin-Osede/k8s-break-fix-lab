@@ -59,7 +59,9 @@ fail() {
 # 1. The break: kube-proxy must not run on NODE. The affinity and the ownership
 # mark go in one patch, applied only if nobody changed the DaemonSet since it
 # was read: a rejected patch leaves neither, so it never claims ownership.
-owner_id="$(date -u +%Y%m%dT%H%M%SZ)-$$-${RANDOM}"
+# The resourceVersion test guarantees the generation is still DS_GEN when the
+# patch is applied, and the patch changes the spec once: it becomes DS_GEN + 1.
+owner_id="$(date -u +%Y%m%dT%H%M%SZ)-$$-${RANDOM}_g$((DS_GEN + 1))"
 kubectl -n kube-system patch daemonset kube-proxy --type json \
   -p "$(add_affinity_patch "$NODE" "$owner_id" "$DS_RV")" >/dev/null ||
   fail "Could not patch the kube-proxy DaemonSet (did it change since it was read?)."

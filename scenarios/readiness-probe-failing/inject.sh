@@ -115,12 +115,19 @@ kubectl -n "$NS" rollout status deployment/web --timeout="${TIMEOUT}s" >/dev/nul
 kubectl -n "$NS" wait pod client --for=condition=Ready --timeout="${TIMEOUT}s" >/dev/null 2>&1 ||
   fail "The client pod did not become ready."
 
+# Returns 0 if the client gets the whole nginx page from host $1: kubectl exec
+# (so wget) exits 0 AND the page is the nginx one.
+page_ok() {
+  local page
+  page="$(kubectl -n "$NS" exec client -- wget -qO- -T 3 "http://$1/" 2>/dev/null)" || return 1
+  grep -q 'Welcome to nginx' <<<"$page"
+}
+
 # Returns 0 if the client gets the nginx page through the Service name.
 # Any failure (also a kubectl/API error) returns 1: fine for the baseline,
 # where only success counts.
 client_reaches_web() {
-  # Not "| grep -q": with pipefail, grep exiting early can fail the pipeline.
-  grep -q 'Welcome to nginx' <<<"$(kubectl -n "$NS" exec client -- wget -qO- -T 3 "http://web/" 2>/dev/null || true)"
+  page_ok web
 }
 
 # 2. Baseline: the Service must work BEFORE we break it.
@@ -163,11 +170,24 @@ broken_pod_settled() {
   [[ "$o" == "Running|False||${BROKEN_PATH}" ]]
 }
 
+# Returns 0 if only the probe is wrong: asked directly, the web pod serves the
+# nginx page and answers the probe path with 404. An app that does not answer
+# is not Ready either, but it is a different problem.
+app_ok_probe_404() {
+  local ip o
+  ip="$(kubectl -n "$NS" get pods -l app=web -o jsonpath='{.items[0].status.podIP}' 2>/dev/null)" || return 1
+  [[ -n "$ip" ]] || return 1
+  page_ok "$ip" || return 1
+  o="$(kubectl -n "$NS" exec client -- wget -qO- -T 3 "http://${ip}${BROKEN_PATH}" 2>&1 || true)"
+  grep -qE 'server returned error: HTTP/1\.[01] 404' <<<"$o"
+}
+
 # 4. Only mark the scenario active once the broken pod runs, alone and not
-# Ready, the name resolves on every CoreDNS pod, and the ClusterIP refuses.
+# Ready, nginx itself works and answers 404 to the probe, the name resolves on
+# every CoreDNS pod, and the ClusterIP refuses.
 deadline=$((SECONDS + TIMEOUT))
-until broken_pod_settled && service_resolves_everywhere "$NS" web "$cluster_ip" && client_refused; do
-  ((SECONDS < deadline)) || fail "The probe was changed, but the break could not be confirmed (the only web pod must be Running and not Ready, web must resolve to ${cluster_ip}, and ${cluster_ip} must refuse the client)."
+until broken_pod_settled && app_ok_probe_404 && service_resolves_everywhere "$NS" web "$cluster_ip" && client_refused; do
+  ((SECONDS < deadline)) || fail "The probe was changed, but the break could not be confirmed (the only web pod must be Running and not Ready, serve nginx directly and answer ${BROKEN_PATH} with 404, web must resolve to ${cluster_ip}, and ${cluster_ip} must refuse the client)."
   sleep 3
 done
 

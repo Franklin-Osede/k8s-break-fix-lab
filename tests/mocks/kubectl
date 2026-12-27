@@ -16,6 +16,8 @@ Environment switches:
   proxy-affinity        affinity of DaemonSet kube-system/kube-proxy (JSON; absent = none);
                         kube-proxy runs on every node it does not exclude (Lab 10)
   proxy-owner           value of its annotation k8s-break-fix-lab/injection (absent = none)
+  proxy-gen             its metadata.generation (default 1, +1 when a patch changes
+                        the affinity; a case that edits the spec by hand raises it)
   API_DS=down           calls on DaemonSet kube-proxy fail
   proxy-rv              resourceVersion of DaemonSet kube-proxy (default 1, +1 per patch);
                         JSON Patch "test" ops on it or on the affinity are honoured
@@ -23,6 +25,8 @@ Environment switches:
                         resourceVersion read before fails)
   MOCK_AFF_STALE_READ=x reads of the DaemonSet return affinity x (a read taken
                         before somebody changed it); patches see the real one
+  MOCK_APP_DOWN=1       once the probe path is /healthz, the web pod refuses direct
+                        connections (Lab 9: the app itself is down)
   MOCK_PARTIAL_PAGE=1   wget from the client prints the page, then fails (exit 1)
   MOCK_CLUSTERIP_DOWN=1 the ClusterIP of web times out while the name answers
   MOCK_EXEC_DOWN=1      every "kubectl exec client" fails like an API error
@@ -225,6 +229,12 @@ if "exec client" in j:
     if os.environ.get("MOCK_EXEC_DOWN_AFTER_BREAK") and probe_path == "/healthz":
         sys.stderr.write("error: unable to upgrade connection: The connection to the server was refused\n")
         sys.exit(1)
+    if "10.244.2.94" in j and probe_path == "/healthz" and os.environ.get("MOCK_APP_DOWN"):
+        sys.stderr.write("wget: can't connect to remote host (10.244.2.94): Connection refused\n")
+        sys.exit(1)
+    if "10.244.2.94/healthz" in j:
+        sys.stderr.write("wget: server returned error: HTTP/1.1 404 Not Found\n")
+        sys.exit(1)
     if "nslookup" in j or "wget" in j:
         if not dns_ok:
             sys.stderr.write("wget: bad address 'web'\n")
@@ -290,6 +300,8 @@ rv = open(RVF).read().strip() if os.path.exists(RVF) else "1"
 OWN = os.path.join(S, "proxy-owner")
 OWN_PATH = "/metadata/annotations/k8s-break-fix-lab~1injection"
 own = open(OWN).read() if os.path.exists(OWN) else ""
+GENF = os.path.join(S, "proxy-gen")
+gen = int(open(GENF).read()) if os.path.exists(GENF) else 1
 aff_read = os.environ.get("MOCK_AFF_STALE_READ", proxy_aff)
 if "patch daemonset kube-proxy" in j and "--type json" in j:
     ops = json.loads(a[a.index("-p") + 1])
@@ -301,6 +313,8 @@ if "patch daemonset kube-proxy" in j and "--type json" in j:
             ok = op["value"] == actual
         elif op["path"] == "/spec/template/spec/affinity":
             ok = bool(proxy_aff) and json.loads(proxy_aff) == op["value"]
+        elif op["path"] == "/metadata/generation":
+            ok = op["value"] == gen
         elif op["path"] == OWN_PATH:
             ok = bool(own) and own == op["value"]
         else:
@@ -319,9 +333,11 @@ if "patch daemonset kube-proxy" in j and "--type json" in j:
         elif op["op"] == "remove" and os.path.exists(f):
             os.remove(f)
     open(RVF, "w").write(str(int(rv) + 1))
+    if (open(PROXY).read() if os.path.exists(PROXY) else "") != proxy_aff:
+        open(GENF, "w").write(str(gen + 1))
     out("daemonset.apps/kube-proxy patched\n")
 if "get daemonset kube-proxy" in j and "resourceVersion" in j:
-    out(rv + "\n" + (own + "\n" if "annotations" in j else "") + aff_read)
+    out(rv + "\n" + ("%d\n" % gen if "metadata.generation" in j else "") + (own + "\n" if "annotations" in j else "") + aff_read)
 if "get daemonset kube-proxy" in j and "annotations" in j:
     out(own)
 if "get daemonset kube-proxy" in j and "affinity}" in j:

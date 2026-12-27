@@ -2,8 +2,9 @@
 # Restores the healthy state for the kube-proxy-broken scenario. Safe to run
 # repeatedly.
 #   1. kube-proxy DaemonSet: removes its affinity ONLY if it is exactly the one
-#      inject.sh adds for [node] AND the DaemonSet carries the ownership mark
-#      inject.sh added with it; any other affinity is left untouched.
+#      inject.sh adds for [node], the DaemonSet carries the ownership mark added
+#      with it AND its spec has not changed since; any other affinity is left
+#      untouched.
 #   2. Namespace break-fix-app, if this scenario created it: if its workload is
 #      incomplete (interrupted inject), delete it; otherwise run verify.sh and
 #      delete the namespace only if that passed.
@@ -28,9 +29,10 @@ require_lab_switch
 require_lab_context
 
 # 1. The DaemonSet. A failed read is an error, never "no affinity". The
-# affinity is removed only if the DaemonSet carries this lab's ownership mark
-# AND the affinity is still exactly the injected one; the patch tests both, so
-# a concurrent change makes the API reject it instead of being overwritten.
+# affinity is removed only if the DaemonSet carries this lab's ownership mark,
+# its spec has not changed since inject.sh patched it, AND the affinity is
+# exactly the injected one; the patch tests all three, so a concurrent change
+# makes the API reject it instead of being overwritten.
 read_daemonset || die "Cannot read the kube-proxy DaemonSet (is the API server reachable?); state not changed."
 if [[ -z "$DS_AFF" && -z "$DS_OWNER" ]]; then
   log "The kube-proxy DaemonSet has no affinity; nothing to undo there."
@@ -42,6 +44,9 @@ elif ! same_json "$DS_AFF" "$(injected_affinity "$NODE")"; then
   log "WARNING: the kube-proxy DaemonSet has an affinity that is not the injected one (${DS_AFF}); left untouched."
 elif [[ -z "$DS_OWNER" ]]; then
   log "WARNING: the kube-proxy DaemonSet has the same affinity inject.sh adds, but not this lab's ownership mark (${OWNER_KEY}); left untouched."
+elif [[ "$(owner_generation "$DS_OWNER" || true)" != "$DS_GEN" ]]; then
+  log "WARNING: the kube-proxy DaemonSet's spec changed after the injection (generation ${DS_GEN}, mark ${DS_OWNER}), so the affinity may be somebody else's; left untouched."
+  log "If nobody else set it, remove it yourself and run reset again: kubectl -n kube-system patch daemonset kube-proxy --type json -p '[{\"op\":\"remove\",\"path\":\"/spec/template/spec/affinity\"}]'"
 else
   kubectl -n kube-system patch daemonset kube-proxy --type json -p "$(remove_affinity_patch "$NODE" "$DS_OWNER")" >/dev/null ||
     die "Could not remove the injected affinity (did the DaemonSet change since it was read?); left untouched."
