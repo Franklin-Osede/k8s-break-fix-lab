@@ -179,6 +179,7 @@ with its own `HOME` and state.
 ```bash
 tests/run.sh            # all cases
 tests/run.sh coredns    # only cases whose name contains "coredns"
+TEST_JOBS=1 tests/run.sh # one at a time (default: 4 at the same time)
 ```
 
 Current cases: interrupted CoreDNS injection; inject → reset → reset; reset with the API
