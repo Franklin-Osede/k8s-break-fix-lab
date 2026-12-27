@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Fake ip for Lab 5: a Flannel VXLAN device on the default port.
+echo "    vxlan id 1 local 192.0.2.11 dev eth0 srcport 0 0 dstport 8472 nolearning ttl auto ageing 300"

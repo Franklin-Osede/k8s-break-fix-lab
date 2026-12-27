@@ -31,6 +31,9 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/lib.sh"
 # Read-only, but still only ever look at the lab cluster (exits 2 otherwise).
 # With the API server down, the identity is checked offline (CA fingerprint).
 require_lab_context
+# One lab operation at a time: no inject or reset can start while this looks at
+# the cluster (reset.sh and selftest.sh already hold the lock).
+lab_lock
 
 api_healthy() {
   [[ "$(kubectl get --raw='/readyz' --request-timeout=5s 2>/dev/null)" == "ok" ]] &&
@@ -61,7 +64,13 @@ while true; do
     stable_since=""
   fi
 
-  ((SECONDS < deadline)) || break
+  # Out of time, but a healthy run in progress may finish its stability window
+  # (up to STABLE seconds past the deadline), as in Lab 2.
+  if ((SECONDS >= deadline)); then
+    if [[ -z "$stable_since" ]] || ((SECONDS >= deadline + STABLE + INTERVAL)); then
+      break
+    fi
+  fi
   sleep "$INTERVAL"
 done
 

@@ -40,7 +40,8 @@ flannel_all_running() {
 rule1_is_injected() {
   local o
   o="$(out_or_fail lab_on_node "$NODE" "sudo -n iptables -L INPUT -n --line-numbers")" || return 1
-  awk '$1 == 1' <<<"$o" | grep -q "dpt:${VXLAN_PORT}"
+  o="$(awk '$1 == 1' <<<"$o")"
+  [[ "$o " == *"dpt:${VXLAN_PORT} "* ]]
 }
 rule1_pkts() {
   local o

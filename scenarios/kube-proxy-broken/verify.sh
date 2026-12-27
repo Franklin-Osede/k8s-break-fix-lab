@@ -33,6 +33,9 @@ source "${DIR}/lib-kube-proxy.sh"
 [[ "$TIMEOUT" =~ ^[0-9]+$ ]] || die "VERIFY_TIMEOUT must be a whole number of seconds."
 
 require_lab_context
+# One lab operation at a time: no inject or reset can start while this looks at
+# the cluster (reset.sh and selftest.sh already hold the lock).
+lab_lock
 
 owner="$(kubectl get namespace "$NS" -o jsonpath='{.metadata.labels.k8s-break-fix-lab/scenario}' 2>/dev/null || true)"
 if [[ "$owner" != "$SCENARIO" ]]; then

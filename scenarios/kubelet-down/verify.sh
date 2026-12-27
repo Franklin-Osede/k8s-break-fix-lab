@@ -25,6 +25,9 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/lib.sh"
 
 # Read-only, but still only ever look at the lab cluster (exits 2 otherwise).
 require_lab_context
+# One lab operation at a time: no inject or reset can start while this looks at
+# the cluster (reset.sh and selftest.sh already hold the lock).
+lab_lock
 
 deadline=$((SECONDS + TIMEOUT))
 ((ONCE == 1)) && deadline=$SECONDS

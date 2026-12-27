@@ -199,6 +199,8 @@ fix() {
   check "the DaemonSet carries the ownership mark this lab recorded" mark_is "$mark"
   run "kubectl -n kube-system patch daemonset kube-proxy --type json -p '${patch}'"
   expect_ok "DaemonSet patched"
+  # Without the fix, waiting for kube-proxy and the app proves nothing.
+  ((LAST_RC == 0)) || return 0
   check "the kube-proxy DaemonSet has no affinity" no_affinity
 
   step F02 "kube-proxy comes back"

@@ -46,6 +46,9 @@ fi
 
 actual="$(sha256sum "$CONFIG" | awk '{print $1}')"
 if [[ -f "$ORIG" && "$actual" == "$(sha256sum "$ORIG" | awk '{print $1}')" ]]; then
+  # A reset interrupted right after putting the file back never restarted the
+  # kubelet: do it now if it is not running.
+  systemctl is-active --quiet kubelet || systemctl restart kubelet
   rm -f "$SHA" "$ORIG" "$AT"
   exit 12
 fi

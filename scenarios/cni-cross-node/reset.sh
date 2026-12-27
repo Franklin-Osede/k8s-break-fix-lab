@@ -20,21 +20,30 @@ require_lab_switch
 require_lab_context
 require_worker_node "$NODE"
 
-# Remote exit codes: 0 rule(s) removed | 10 nothing recorded | 11 recorded, but already gone.
+# Remote exit codes: 0 rule(s) removed | 10 nothing recorded | 11 recorded, but already gone
+#                    13 the firewall or the record could not be read: record kept.
+# iptables -C exits 1 when there is no such rule. Any other error (e.g. 4, no
+# permission or a locked table) means "could not look": the record must stay,
+# or the rule could never be found again.
 rc=0
 lab_ssh "$NODE" 'sudo -n bash -s' <<'REMOTE' || rc=$?
 set -euo pipefail
 DIR=/var/lib/k8s-break-fix/cni-cross-node
 COMMENT=node-hardening
 
+rm -f "$DIR/port.tmp"
 [[ -f "$DIR/port" ]] || exit 10
 port="$(cat "$DIR/port")"
-[[ "$port" =~ ^[0-9]+$ ]] || { rm -f "$DIR/port"; exit 10; }
+[[ "$port" =~ ^[0-9]+$ ]] || { echo "the record $DIR/port is not a port" >&2; exit 13; }
 
 removed=0
 # Only rules with the scenario's port AND comment: never a rule you added yourself.
-while iptables -C INPUT -p udp --dport "$port" -m comment --comment "$COMMENT" -j DROP 2>/dev/null; do
-  iptables -D INPUT -p udp --dport "$port" -m comment --comment "$COMMENT" -j DROP
+while true; do
+  c=0
+  iptables -w 5 -C INPUT -p udp --dport "$port" -m comment --comment "$COMMENT" -j DROP 2>/dev/null || c=$?
+  ((c != 1)) || break
+  ((c == 0)) || { echo "iptables -C failed (exit $c)" >&2; exit 13; }
+  iptables -w 5 -D INPUT -p udp --dport "$port" -m comment --comment "$COMMENT" -j DROP
   removed=$((removed + 1))
 done
 # The injection is undone: remove the record so a second reset is a no-op.
@@ -46,6 +55,7 @@ case "$rc" in
   0) log "Firewall rule from the injection removed on ${NODE}." ;;
   10) log "Nothing to restore on ${NODE}: no injection recorded there." ;;
   11) log "The rule from the injection was already gone on ${NODE} (fixed by hand)." ;;
+  13) die "Could not read the firewall or the injection record on ${NODE}; nothing changed there and the record is kept. Fix that and run reset again." ;;
   *) die "Could not reset ${NODE} (ssh or sudo error, exit ${rc})." ;;
 esac
 
@@ -60,10 +70,7 @@ ns_info="$(kubectl get namespace "$NS" --ignore-not-found -o jsonpath='{.metadat
 owner="${ns_info#* }"
 [[ -n "$ns_info" ]] || owner=""
 if [[ "$owner" == "$SCENARIO" ]]; then
-  kubectl delete namespace "$NS" --wait=false >/dev/null
-  kubectl wait --for=delete "namespace/${NS}" --timeout="${TIMEOUT}s" >/dev/null 2>&1 ||
-    die "Namespace ${NS} was not deleted within ${TIMEOUT}s."
-  log "Namespace ${NS} deleted."
+  delete_scenario_namespace "$NS" "$TIMEOUT"
 elif [[ -n "$ns_info" ]]; then
   log "Namespace ${NS} exists but was not created by ${SCENARIO} (label: '${owner:-none}'); left untouched."
 fi

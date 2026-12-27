@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Fake iptables for Lab 5's node-side scripts (MOCK_SSH_EXEC=1). The one rule the
+# scenario uses is the file $MOCK_STATE/iptables-rule.
+# MOCK_IPTABLES_FAIL=1  every call fails like a permission or lock error (exit 4)
+if [[ "${MOCK_IPTABLES_FAIL:-}" == 1 ]]; then
+  echo "iptables v1.8.10 (nf_tables): Could not fetch rule set generation id: Permission denied (you must be root)" >&2
+  exit 4
+fi
+rule="$MOCK_STATE/iptables-rule"
+case " $* " in
+  *" -C "*) [[ -e "$rule" ]] || { echo "iptables: Bad rule (does a matching rule exist in that chain?)." >&2; exit 1; } ;;
+  *" -I "*) touch "$rule" ;;
+  *" -D "*) rm "$rule" ;;
+esac

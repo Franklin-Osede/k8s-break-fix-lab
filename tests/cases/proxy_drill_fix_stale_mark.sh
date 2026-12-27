@@ -10,3 +10,5 @@ export RUN_DIR="$MOCK_STATE/run"; mkdir -p "$RUN_DIR"
 rc=0; "$R/scenarios/kube-proxy-broken/drill.sh" fix node01 >/dev/null 2>&1 || rc=$?
 expect_ne "$rc" 0 "the drill's fix fails"
 expect_eq "$(cat "$MOCK_STATE/proxy-affinity" 2>/dev/null)" "$same" "F01 keeps the affinity"
+! grep -q '### F02' "$RUN_DIR/transcript.md" || fail "the drill went on after a rejected patch"
+ok "the drill stops at F01"

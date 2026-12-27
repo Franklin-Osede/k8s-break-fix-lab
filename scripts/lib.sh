@@ -210,6 +210,47 @@ service_resolves_everywhere() { # <ns> <service> <cluster-ip>
   ((asked > 0))
 }
 
+# Returns 0 if the pod "client" in <ns> gets the whole nginx page from <host>:
+# kubectl exec (so wget) exits 0 AND the page is the nginx one. A partial page
+# followed by a wget error is a failure.
+client_gets_page() { # <ns> <host>
+  local page
+  page="$(kubectl -n "$1" exec client -- wget -qO- -T 3 "http://$2/" 2>/dev/null)" || return 1
+  grep -q 'Welcome to nginx' <<<"$page"
+}
+
+# Returns 0 only on positive evidence: wget ran in the pod "client", failed, and
+# printed exactly <line>. A kubectl exec or API error is never evidence of a
+# break, and neither is another wget error (e.g. a refusal by 127.0.0.1).
+client_error_is() { # <ns> <host> <line>
+  local o rc=0
+  o="$(kubectl -n "$1" exec client -- wget -qO- -T 3 "http://$2/" 2>&1)" || rc=$?
+  ((rc != 0)) && grep -qxF -- "$3" <<<"$o"
+}
+
+# Deletes the shared namespace of the client/web scenarios and waits for it.
+# Call it only after checking that the scenario created it (its label).
+delete_scenario_namespace() { # <ns> <timeout in seconds>
+  kubectl delete namespace "$1" --wait=false >/dev/null || die "Could not delete namespace $1."
+  kubectl wait --for=delete "namespace/$1" --timeout="$2s" >/dev/null 2>&1 ||
+    die "Namespace $1 was not deleted within $2s."
+  log "Namespace $1 deleted."
+}
+
+# An interrupted inject can leave the scenario's namespace without all of its
+# workload. Then there is nothing to restore or verify, and the namespace would
+# block every later inject. Returns 0 after deleting such a namespace, 1 if the
+# workload is complete. A failed lookup is an error, never "missing".
+# Call it only after checking that the scenario created the namespace.
+delete_incomplete_workload() { # <ns> <timeout in seconds>
+  local workload
+  workload="$(kubectl -n "$1" get deployment/web service/web pod/client --ignore-not-found -o name)" ||
+    die "Cannot read the workload in $1 (is the API server reachable?); state not changed."
+  (($(grep -c . <<<"$workload") < 3)) || return 1
+  log "The workload in $1 is incomplete (interrupted injection); deleting the namespace this scenario created."
+  delete_scenario_namespace "$1" "$2"
+}
+
 # Prints the node's Ready condition status: True, False or Unknown.
 node_ready_status() {
   kubectl get node "$1" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}'
@@ -282,7 +323,17 @@ require_no_active_injection() {
   esac
 }
 
-# Mark the recorded injection as recovered, but only if it matches.
+# Returns 0 if this scenario's injection on this node is recorded and not yet
+# recovered, i.e. there is something of ours to undo.
+state_is_pending() { # <scenario> <node>
+  [[ "$(state_get scenario)" == "$1" && "$(state_get node)" == "$2" ]] || return 1
+  case "$(state_get status)" in injecting | active | failed) return 0 ;; *) return 1 ;; esac
+}
+
+# Mark the recorded injection as recovered, but only if it matches. The caller
+# must hold the lab lock since BEFORE it looked at the cluster (every verify.sh
+# takes it): otherwise a slow verify of an old injection could mark a new one
+# of the same scenario as recovered.
 state_mark_recovered() {
   local scenario="$1" node="$2"
   if [[ "$(state_get scenario)" == "$scenario" && "$(state_get node)" == "$node" ]]; then

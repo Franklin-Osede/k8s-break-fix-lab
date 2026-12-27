@@ -15,10 +15,15 @@ require_lab_switch
 require_lab_context
 require_worker_node "$NODE"
 
-# Start containerd only if it is not already running.
-lab_ssh "$NODE" 'systemctl is-active --quiet containerd || sudo -n systemctl start containerd' ||
-  die "Could not start containerd on ${NODE} (ssh or sudo error)."
-log "containerd start requested on ${NODE}; checking node health."
+# Start containerd only if this scenario's injection is still pending on this node:
+# a containerd somebody else stopped is not ours to start.
+if state_is_pending containerd-down "$NODE"; then
+  lab_ssh "$NODE" 'systemctl is-active --quiet containerd || sudo -n systemctl start containerd' ||
+    die "Could not start containerd on ${NODE} (ssh or sudo error)."
+  log "containerd start requested on ${NODE}; checking node health."
+else
+  log "No pending containerd-down injection recorded on ${NODE}; containerd left as it is. Checking node health."
+fi
 
 # Confirm recovery; verify.sh also removes its test pod and marks the state
 # as recovered on success.

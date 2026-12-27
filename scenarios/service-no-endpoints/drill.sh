@@ -67,6 +67,8 @@ namespace_gone() {
 
 # --- phases ---------------------------------------------------------------------
 symptom() {
+  local cluster_ip
+  cluster_ip="$(kubectl -n "$NS" get service web -o jsonpath='{.spec.clusterIP}')"
   step S01 "The nodes"
   run "kubectl get nodes"
   check "all nodes are Ready" all_nodes_ready
@@ -79,6 +81,8 @@ symptom() {
   step S03 "The symptom"
   run "kubectl -n $NS exec client -- wget -qO- -T 3 web"
   expect_error "client cannot reach http://web"
+  # The ClusterIP, not 127.0.0.1 (a DNS answer, see service_resolves_everywhere).
+  expect_out "\\(${cluster_ip//./\\.}\\): Connection refused" "the ClusterIP ${cluster_ip} refuses the connection"
 }
 
 diagnose() {

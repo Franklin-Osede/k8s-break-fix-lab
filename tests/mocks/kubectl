@@ -47,9 +47,18 @@ Environment switches:
                         the new one is Pending (Lab 9, Recreate rollout)
   MOCK_NO_PROBE=1       Deployment web has no readiness probe (and is Ready)
   API_DEPLOY=down       calls on Deployment web fail
+  svc-selector          app selector of Service web (default web; Lab 6)
+  MOCK_PORT_NAME=x      name of the container port of Deployment web (Lab 8)
+  MOCK_SVC_CONCURRENT=1 Service web changes right before every patch: selector
+                        app=other, targetPort 9090 (JSON Patch tests then fail)
+  iptables-rule         exists = the Lab 5 rule is active (tests/mocks/iptables): the
+                        client's requests to the web pod IP time out
+  corefile-rv           resourceVersion of configmap coredns (default 1, +1 per patch)
+  MOCK_CM_CONCURRENT=1  configmap coredns gets an extra line right before every patch
+  coredns-stuck         exists = the coredns rollout is not complete until a restart
   MOCK_APPLY_FAIL=1     "kubectl apply" fails and creates nothing (interrupted inject)
-  MOCK_EXEC_DOWN_AFTER_BREAK=1  "kubectl exec" fails like an API error once the
-                        probe path is /healthz (Lab 9)
+  MOCK_EXEC_DOWN_AFTER_BREAK=1  "kubectl exec" fails like an API error once Lab 5,
+                        6, 7, 8 or 9 is broken
   pods/<name>           pods in "default" (content: their probe label value)
 """
 import json, os, re, signal, sys
@@ -104,6 +113,9 @@ dns_ok = ((not os.path.exists(CF) or "kubernets " not in open(CF).read())
           and not os.environ.get("DNS_ALWAYS_BROKEN"))
 SVC = os.path.join(S, "svc-target")   # targetPort of Service web (default 80)
 target = open(SVC).read().strip() if os.path.exists(SVC) else "80"
+SEL = os.path.join(S, "svc-selector")  # app selector of Service web
+selector = open(SEL).read().strip() if os.path.exists(SEL) else "web"
+vxlan_dropped = os.path.exists(os.path.join(S, "iptables-rule"))
 PROXY = os.path.join(S, "proxy-affinity")  # kube-proxy DaemonSet affinity
 proxy_aff = open(PROXY).read() if os.path.exists(PROXY) else ""
 NODES = ["controlplane", "node01", "node02"]
@@ -212,7 +224,19 @@ if "get pod client" in j:
 if "exec client" in j and os.environ.get("MOCK_EXEC_DOWN"):
     sys.stderr.write("error: unable to upgrade connection: The connection to the server was refused\n")
     sys.exit(1)
+broken = (probe_path == "/healthz" or target not in ("80", os.environ.get("MOCK_PORT_NAME"))
+          or selector != "web" or not dns_ok or vxlan_dropped)
+if "exec client" in j and broken and os.environ.get("MOCK_EXEC_DOWN_AFTER_BREAK"):
+    sys.stderr.write("error: unable to upgrade connection: The connection to the server was refused\n")
+    sys.exit(1)
 if "exec client" in j:
+    if "nslookup" in j and not dns_ok:
+        sys.stderr.write("nslookup: write to '10.96.0.10': Connection refused\n;; connection timed out; no servers could be reached\n")
+        sys.exit(1)
+    # Lab 5: the overlay is dropped, so nothing on the other node answers.
+    if vxlan_dropped and "wget" in j:
+        sys.stderr.write("wget: download timed out\ncommand terminated with exit code 1\n")
+        sys.exit(1)
     # Lab 10: no kube-proxy on the client's node (node01) -> no rules for web.
     if "nslookup web.break-fix-app.svc.cluster.local 10.244.0.3" in j and os.environ.get("MOCK_DNS_STALE"):
         out("Server:\t\t10.244.0.3\nAddress:\t10.244.0.3:53\n\n** server can't find web.break-fix-app.svc.cluster.local: NXDOMAIN\n", 1)
@@ -227,9 +251,6 @@ if "exec client" in j:
         if by_name or "10.107.223.132" in url:
             sys.stderr.write("wget: download timed out\n")
             sys.exit(1)
-    if os.environ.get("MOCK_EXEC_DOWN_AFTER_BREAK") and probe_path == "/healthz":
-        sys.stderr.write("error: unable to upgrade connection: The connection to the server was refused\n")
-        sys.exit(1)
     if "10.244.2.94" in j and probe_path == "/healthz" and os.environ.get("MOCK_APP_DOWN"):
         sys.stderr.write("wget: can't connect to remote host (10.244.2.94): Connection refused\n")
         sys.exit(1)
@@ -237,13 +258,23 @@ if "exec client" in j:
         sys.stderr.write("wget: server returned error: HTTP/1.1 404 Not Found\n")
         sys.exit(1)
     if "nslookup" in j or "wget" in j:
-        if not dns_ok:
+        by_ip = re.search(r"\b10\.\d+\.\d+\.\d+\b", j.split("wget")[-1])
+        if not dns_ok and not by_ip:
             sys.stderr.write("wget: bad address 'web'\n")
             sys.exit(1)
         # Through the Service (name or ClusterIP, no explicit port) traffic goes
         # to targetPort; "host:port" means a direct call to that port.
         explicit = re.search(r"[0-9a-z.]:([0-9]+)", j.split("wget")[-1])
         port = explicit.group(1) if explicit else target
+        if port == os.environ.get("MOCK_PORT_NAME") or "10.244.2.94" in j and not explicit:
+            port = "80"
+        # Labs 6 and 8, trap: the short name can resolve to 127.0.0.1.
+        if (selector != "web" or port != "80") and os.environ.get("MOCK_WEB_LOCALHOST") and not by_ip:
+            sys.stderr.write("wget: can't connect to remote host (127.0.0.1): Connection refused\n")
+            sys.exit(1)
+        if selector != "web" and "10.244.2.94" not in j:
+            sys.stderr.write("wget: can't connect to remote host (10.107.223.132): Connection refused\n")
+            sys.exit(1)
         if not web_ready and os.environ.get("MOCK_WEB_LOCALHOST") and not explicit:
             sys.stderr.write("wget: can't connect to remote host (127.0.0.1): Connection refused\n")
             sys.exit(1)
@@ -252,7 +283,7 @@ if "exec client" in j:
             sys.stderr.write("wget: can't connect to remote host (10.107.223.132): Connection refused\n")
             sys.exit(1)
         if os.environ.get("WEB_ALWAYS_DOWN") or port != "80":
-            sys.stderr.write("wget: can't connect to remote host (10.96.1.1): Connection refused\n")
+            sys.stderr.write("wget: can't connect to remote host (10.107.223.132): Connection refused\n")
             sys.exit(1)
         if os.environ.get("MOCK_CLUSTERIP_DOWN") and "10.107.223.132" in j.split("wget")[-1]:
             sys.stderr.write("wget: download timed out\n")
@@ -262,18 +293,42 @@ if "exec client" in j:
             out("<title>Welcome to nginx!</title>\n", 1)
         out("<title>Welcome to nginx!</title>\n")
     out("")
+STUCK = os.path.join(S, "coredns-stuck")
+if "rollout" in j and "coredns" in j and os.path.exists(STUCK):
+    if "rollout restart" in j:
+        os.remove(STUCK)
+    else:
+        sys.stderr.write("error: timed out waiting for the condition\n")
+        sys.exit(1)
 if "rollout" in j or (a and a[0] == "wait"):
     out("")
 
 # CoreDNS
+CRV = os.path.join(S, "corefile-rv")
+crv = open(CRV).read().strip() if os.path.exists(CRV) else "1"
 if "get configmap coredns" in j:
-    out(open(CF).read())
+    out((crv + "\n" if "resourceVersion" in j else "") + open(CF, newline="").read())
 if a[:2] == ["create", "configmap"]:
     f = [x for x in a if x.startswith("--from-file=")][0].split("=", 2)[2]
     out(json.dumps({"Corefile": open(f).read()}))
 if "patch configmap coredns" in j:
     patch = json.loads(a[a.index("-p") + 1])
-    open(CF, "w").write(patch["data"]["Corefile"])
+    if os.environ.get("MOCK_CM_CONCURRENT"):
+        open(CF, "a").write("# added by somebody else\n")
+        crv = str(int(crv) + 1)
+        open(CRV, "w").write(crv)
+    if isinstance(patch, list):
+        new = open(CF, newline="").read()
+        for op in patch:
+            if op["op"] == "test" and op["path"] == "/metadata/resourceVersion" and op["value"] != crv:
+                sys.stderr.write("The request is invalid: the server rejected our request due to an error in our request (test operation failed)\n")
+                sys.exit(1)
+            if op["op"] == "replace" and op["path"] == "/data/Corefile":
+                new = op["value"]
+    else:
+        new = patch["data"]["Corefile"]
+    open(CF, "w", newline="").write(new)
+    open(CRV, "w").write(str(int(crv) + 1))
     if os.environ.get("KILL_AFTER_PATCH"):
         os.kill(os.getppid(), signal.SIGKILL)
     out("configmap/coredns patched\n")
@@ -291,9 +346,34 @@ if "service-name=kube-dns" in j:
 if os.environ.get("API_SVC") == "down" and "service web" in j:
     refused()
 if "patch service web" in j and "--type json" in j:
-    patch = json.loads(a[a.index("-p") + 1])
-    open(SVC, "w").write(str(patch[0]["value"]))
+    if os.environ.get("MOCK_SVC_CONCURRENT"):
+        selector, target = "other", "9090"
+        open(SEL, "w").write(selector)
+        open(SVC, "w").write(target)
+    ops = json.loads(a[a.index("-p") + 1])
+    now = {"/spec/selector": {"app": selector}, "/spec/ports/0/targetPort": target}
+    for op in ops:
+        want = op["value"] if isinstance(op["value"], dict) else str(op["value"])
+        if op["op"] == "test" and now[op["path"]] != want:
+            sys.stderr.write("The request is invalid: the server rejected our request due to an error in our request (test operation failed)\n")
+            sys.exit(1)
+    for op in ops:
+        if op["op"] == "replace" and op["path"] == "/spec/selector":
+            open(SEL, "w").write(op["value"]["app"])
+        elif op["op"] == "replace":
+            open(SVC, "w").write(str(op["value"]))
     out("service/web patched\n")
+if "patch service web" in j and "--type merge" in j:
+    if os.environ.get("MOCK_SVC_CONCURRENT"):
+        open(SEL, "w").write("other")
+    open(SEL, "w").write(json.loads(a[a.index("-p") + 1])["spec"]["selector"]["app"])
+    out("service/web patched\n")
+if "get service web" in j and ".spec.selector" in j:
+    out('{"app":"%s"}' % selector)
+if "get service/web" in j and "go-template" in j:
+    out("app=%s\n" % selector)
+if "get deployment/web" in j and "go-template" in j:
+    out("app=web\n")
 if "get service web" in j and "targetPort" in j:
     out(target)
 # DaemonSet kube-proxy (Lab 10)
@@ -378,7 +458,11 @@ if "get deployment web" in j and "readinessProbe}" in j:
 if "get deployment web" in j and "updatedReplicas" in j:
     out("1/1/1/2/2" if web_ready else "1/1//2/2")
 if "get deployment web" in j and "containerPort" in j:
-    out("80")
+    out("%s=80\n" % os.environ.get("MOCK_PORT_NAME", "") if "range" in j else "80")
+if "service-name=web" in j and "ports[0].port" in j:
+    out("%s|%s \n" % (target, "true" if web_ready else "false") if ns_exists and selector == "web" else "")
+if "service-name=web" in j and selector != "web":
+    out("")
 if "service-name=web" in j:
     out(("true\n" if web_ready else "false\n") if ns_exists else "")
 if "get deployment coredns" in j:

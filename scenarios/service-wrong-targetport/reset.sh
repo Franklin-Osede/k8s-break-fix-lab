@@ -37,14 +37,21 @@ if [[ "$owner" != "$SCENARIO" ]]; then
   exit 0
 fi
 
-# Undo the break only if the targetPort is still exactly what inject.sh set.
+# An interrupted inject can leave the namespace without its whole workload.
+if delete_incomplete_workload "$NS" "$TIMEOUT"; then
+  state_mark_recovered "$SCENARIO" "$NODE"
+  exit 0
+fi
+
+# Undo the break only if the targetPort is still exactly what inject.sh set. The
+# patch tests it again, so a change made meanwhile is never overwritten.
 # A failed lookup is an error, never "already fixed".
 current="$(kubectl -n "$NS" get service web -o jsonpath='{.spec.ports[0].targetPort}')" ||
   die "Cannot read the web Service (is the API server reachable?); state not changed."
 if [[ "$current" == "$BROKEN_PORT" ]]; then
   kubectl -n "$NS" patch service web --type json \
-    -p '[{"op":"replace","path":"/spec/ports/0/targetPort","value":80}]' >/dev/null ||
-    die "Could not restore the web Service targetPort."
+    -p "[{\"op\":\"test\",\"path\":\"/spec/ports/0/targetPort\",\"value\":${BROKEN_PORT}},{\"op\":\"replace\",\"path\":\"/spec/ports/0/targetPort\",\"value\":80}]" >/dev/null ||
+    die "Could not restore the web Service targetPort (did it change since it was read?)."
   log "Service targetPort restored to 80."
 else
   log "Service targetPort is not the injected one (${current:-missing}); left untouched."
@@ -63,9 +70,6 @@ if ((rc != 0)); then
 fi
 
 # Remove the workload, so the next injection starts clean.
-kubectl delete namespace "$NS" --wait=false >/dev/null
-kubectl wait --for=delete "namespace/${NS}" --timeout="${TIMEOUT}s" >/dev/null 2>&1 ||
-  die "Namespace ${NS} was not deleted within ${TIMEOUT}s."
-log "Namespace ${NS} deleted."
+delete_scenario_namespace "$NS" "$TIMEOUT"
 
 exit "$rc"

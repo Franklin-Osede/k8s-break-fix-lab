@@ -37,11 +37,21 @@ if [[ "$owner" != "$SCENARIO" ]]; then
   exit 0
 fi
 
-# Undo the break only if the selector is still exactly what inject.sh set.
-current="$(kubectl -n "$NS" get service web -o jsonpath='{.spec.selector}' 2>/dev/null || true)"
+# An interrupted inject can leave the namespace without its whole workload.
+if delete_incomplete_workload "$NS" "$TIMEOUT"; then
+  state_mark_recovered "$SCENARIO" "$NODE"
+  exit 0
+fi
+
+# Undo the break only if the selector is still exactly what inject.sh set. The
+# patch tests it again, so a change made meanwhile is never overwritten.
+# A failed lookup is an error, never "already fixed".
+current="$(kubectl -n "$NS" get service web -o jsonpath='{.spec.selector}')" ||
+  die "Cannot read the web Service (is the API server reachable?); state not changed."
 if [[ "$current" == "$BROKEN_SELECTOR" ]]; then
-  kubectl -n "$NS" patch service web --type merge -p '{"spec":{"selector":{"app":"web"}}}' >/dev/null ||
-    die "Could not restore the web Service selector."
+  kubectl -n "$NS" patch service web --type json \
+    -p "[{\"op\":\"test\",\"path\":\"/spec/selector\",\"value\":${BROKEN_SELECTOR}},{\"op\":\"replace\",\"path\":\"/spec/selector\",\"value\":{\"app\":\"web\"}}]" >/dev/null ||
+    die "Could not restore the web Service selector (did it change since it was read?)."
   log "Service selector restored to app=web."
 else
   log "Service selector is not the injected one (${current:-missing}); left untouched."
@@ -60,9 +70,6 @@ if ((rc != 0)); then
 fi
 
 # Remove the workload, so the next injection starts clean.
-kubectl delete namespace "$NS" --wait=false >/dev/null
-kubectl wait --for=delete "namespace/${NS}" --timeout="${TIMEOUT}s" >/dev/null 2>&1 ||
-  die "Namespace ${NS} was not deleted within ${TIMEOUT}s."
-log "Namespace ${NS} deleted."
+delete_scenario_namespace "$NS" "$TIMEOUT"
 
 exit "$rc"

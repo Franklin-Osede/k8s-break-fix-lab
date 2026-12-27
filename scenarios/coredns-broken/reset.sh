@@ -20,6 +20,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # shellcheck source=SCRIPTDIR/../../scripts/lib.sh
 source "${SCRIPT_DIR}/../../scripts/lib.sh"
+# shellcheck source=SCRIPTDIR/lib-coredns.sh
+source "${SCRIPT_DIR}/lib-coredns.sh"
 
 require_lab_switch
 require_lab_context
@@ -28,35 +30,39 @@ DIR="${STATE_DIR}/${SCENARIO}"
 ORIG="${DIR}/Corefile.orig"
 SHA="${DIR}/injected.sha256"
 
-corefile_sha() { kubectl -n kube-system get configmap coredns -o jsonpath='{.data.Corefile}' | sha256sum | awk '{print $1}'; }
-# Same, ignoring trailing newlines: a manual fix (kubectl edit, vim) may add or
-# drop the final newline, and that must still count as "back to the original".
-# The check for "still exactly the injected change" stays byte for byte.
-corefile_sha_trimmed() {
-  local c
-  c="$(kubectl -n kube-system get configmap coredns -o jsonpath='{.data.Corefile}')" || return 1
-  printf '%s' "$c" | sha256sum | awk '{print $1}'
+LIVE="${DIR}/Corefile.live"
+
+# Checksum of a Corefile ignoring trailing newlines: a manual fix (kubectl edit,
+# vim) may add or drop the final newline, and that must still count as "back to
+# the original". The check for "still exactly the injected change" stays byte
+# for byte.
+trimmed_sha() { printf '%s' "$(cat "$1")" | sha256sum | awk '{print $1}'; }
+
+restart_coredns() {
+  kubectl -n kube-system rollout restart deployment/coredns >/dev/null || die "Could not restart CoreDNS."
+  kubectl -n kube-system rollout status deployment/coredns --timeout="${TIMEOUT}s" >/dev/null 2>&1 ||
+    die "CoreDNS did not become ready after the restore."
 }
 
 # --- CoreDNS -----------------------------------------------------------------
 unexpected=0
 if [[ -f "$ORIG" && -f "$SHA" ]]; then
-  live="$(corefile_sha)" || die "Cannot read the CoreDNS ConfigMap."
-  if [[ "$live" == "$(cat "$SHA")" ]]; then
-    data="$(kubectl create configmap coredns -n kube-system --from-file=Corefile="$ORIG" --dry-run=client -o jsonpath='{.data}')" ||
-      die "Could not build the ConfigMap patch."
-    kubectl -n kube-system patch configmap coredns --type merge -p "{\"data\":${data}}" >/dev/null ||
-      die "Could not restore the CoreDNS ConfigMap."
-    kubectl -n kube-system rollout restart deployment/coredns >/dev/null || die "Could not restart CoreDNS."
-    kubectl -n kube-system rollout status deployment/coredns --timeout="${TIMEOUT}s" >/dev/null 2>&1 ||
-      die "CoreDNS did not become ready after the restore."
-    rm -f "$ORIG" "${DIR}/Corefile.injected" "$SHA"
+  read_corefile "$LIVE" || die "Cannot read the CoreDNS ConfigMap."
+  if [[ "$(file_sha "$LIVE")" == "$(cat "$SHA")" ]]; then
+    write_corefile "$ORIG" "$CF_RV" ||
+      die "Could not restore the CoreDNS ConfigMap (did it change since it was read?)."
+    restart_coredns
+    rm -f "$ORIG" "${DIR}/Corefile.injected" "$SHA" "$LIVE"
     log "Original CoreDNS Corefile restored and CoreDNS restarted."
-  elif [[ "$(corefile_sha_trimmed)" == "$(printf '%s' "$(cat "$ORIG")" | sha256sum | awk '{print $1}')" ]]; then
-    rm -f "$ORIG" "${DIR}/Corefile.injected" "$SHA"
-    log "The CoreDNS Corefile is already back to the original (fixed by hand)."
+  elif [[ "$(trimmed_sha "$LIVE")" == "$(trimmed_sha "$ORIG")" ]]; then
+    # A reset interrupted between the restore and the restart ends here too: the
+    # old pods may still be crashing, so restart CoreDNS unless it is running.
+    kubectl -n kube-system rollout status deployment/coredns --timeout=15s >/dev/null 2>&1 || restart_coredns
+    rm -f "$ORIG" "${DIR}/Corefile.injected" "$SHA" "$LIVE"
+    log "The CoreDNS Corefile is already back to the original (fixed by hand, or an interrupted run)."
   else
     unexpected=1
+    rm -f "$LIVE"
     log "WARNING: the CoreDNS Corefile changed since the injection and is not the original; left untouched. Original saved in ${ORIG}."
   fi
 else
@@ -80,6 +86,13 @@ if [[ "$owner" != "$SCENARIO" ]]; then
   exit 0
 fi
 
+# An interrupted inject can leave the namespace without its whole workload.
+if delete_incomplete_workload "$NS" "$TIMEOUT"; then
+  ((unexpected == 0)) || exit 1
+  state_mark_recovered "$SCENARIO" "$NODE"
+  exit 0
+fi
+
 log "Checking name resolution:"
 rc=0
 "${SCRIPT_DIR}/verify.sh" "$NODE" || rc=$?
@@ -91,9 +104,6 @@ if ((rc != 0)); then
   exit "$rc"
 fi
 
-kubectl delete namespace "$NS" --wait=false >/dev/null
-kubectl wait --for=delete "namespace/${NS}" --timeout="${TIMEOUT}s" >/dev/null 2>&1 ||
-  die "Namespace ${NS} was not deleted within ${TIMEOUT}s."
-log "Namespace ${NS} deleted."
+delete_scenario_namespace "$NS" "$TIMEOUT"
 
 exit "$rc"

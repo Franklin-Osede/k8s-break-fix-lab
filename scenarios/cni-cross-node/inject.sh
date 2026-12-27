@@ -112,16 +112,15 @@ kubectl -n "$NS" wait pod client --for=condition=Ready --timeout="${TIMEOUT}s" >
 WEB_IP="$(kubectl -n "$NS" get pods -l app=web -o jsonpath='{.items[0].status.podIP}')"
 [[ -n "$WEB_IP" ]] || fail "Could not read the web pod IP."
 
-# Returns 0 if the client gets an answer from the web pod across nodes.
-client_reaches_web() {
-  kubectl -n "$NS" exec client -- wget -qO- -T 3 "http://${WEB_IP}/" >/dev/null 2>&1
-}
+CLUSTER_IP="$(kubectl -n "$NS" get service web -o jsonpath='{.spec.clusterIP}')" && [[ -n "$CLUSTER_IP" ]] ||
+  fail "Could not read the ClusterIP of Service web."
 
 # 2. Baseline: traffic between nodes must work BEFORE we break it, otherwise
 #    the cluster was already broken and the scenario would be misleading.
+#    Every CoreDNS pod must know the name too (it cannot be asked afterwards).
 deadline=$((SECONDS + TIMEOUT))
-until client_reaches_web; do
-  ((SECONDS < deadline)) || fail "The client cannot reach the web pod even before the injection; the pod network is already broken."
+until client_gets_page "$NS" "$WEB_IP" && service_resolves_everywhere "$NS" web "$CLUSTER_IP"; do
+  ((SECONDS < deadline)) || fail "The client cannot reach the web pod, or web does not resolve to ${CLUSTER_IP} on every CoreDNS pod, even before the injection."
   sleep 3
 done
 log "Baseline OK: client on ${NODE} reaches web (${WEB_IP}) on ${OTHER}."
@@ -133,7 +132,10 @@ log "Baseline OK: client on ${NODE} reaches web (${WEB_IP}) on ${OTHER}."
 #    so reset.sh can remove exactly this rule and nothing else. The port is
 #    stored BEFORE the rule is added, so an interrupted run is still resettable.
 #    A record left by a run that was fixed by hand (rule gone) is cleared.
-# Remote exit codes: 0 ok | 3 flannel.1 or its port not found | 4 rule already active.
+#    iptables -C exits 1 when there is no such rule; any other error means "could
+#    not look", never "no rule".
+# Remote exit codes: 0 ok | 3 flannel.1 or its port not found | 4 rule already active
+#                    5 the firewall could not be read.
 rc=0
 port="$(
   lab_ssh "$NODE" 'sudo -n bash -s' <<'REMOTE'
@@ -142,14 +144,17 @@ set -euo pipefail
 DIR=/var/lib/k8s-break-fix/cni-cross-node
 COMMENT=node-hardening
 
+rm -f "$DIR/port.tmp"
 if [[ -f "$DIR/port" ]]; then
   old="$(cat "$DIR/port")"
-  if [[ "$old" =~ ^[0-9]+$ ]] &&
-    iptables -C INPUT -p udp --dport "$old" -m comment --comment "$COMMENT" -j DROP 2>/dev/null; then
-    echo "the rule from a previous injection is still active" >&2
-    exit 4
-  fi
-  rm -f "$DIR/port"
+  [[ "$old" =~ ^[0-9]+$ ]] || { echo "the record $DIR/port is not a port" >&2; exit 5; }
+  c=0
+  iptables -w 5 -C INPUT -p udp --dport "$old" -m comment --comment "$COMMENT" -j DROP 2>/dev/null || c=$?
+  case "$c" in
+    0) echo "the rule from a previous injection is still active" >&2; exit 4 ;;
+    1) rm -f "$DIR/port" ;;
+    *) echo "iptables -C failed (exit $c)" >&2; exit 5 ;;
+  esac
 fi
 
 port="$(ip -d link show flannel.1 2>/dev/null | grep -o 'dstport [0-9]*' | awk '{print $2}')"
@@ -157,18 +162,20 @@ port="$(ip -d link show flannel.1 2>/dev/null | grep -o 'dstport [0-9]*' | awk '
 
 mkdir -p "$DIR"
 chmod 700 "$DIR"
-echo "$port" >"$DIR/port"
-iptables -I INPUT 1 -p udp --dport "$port" -m comment --comment "$COMMENT" -j DROP
+echo "$port" >"$DIR/port.tmp"
+mv -f "$DIR/port.tmp" "$DIR/port"
+iptables -w 5 -I INPUT 1 -p udp --dport "$port" -m comment --comment "$COMMENT" -j DROP
 echo "$port"
 REMOTE
 )" || rc=$?
 
 ((rc == 0)) || fail "Injection failed on ${NODE} (exit ${rc})."
 
-# 4. Only mark the scenario active once the client really cannot reach web.
+# 4. Only mark the scenario active on evidence of this break: wget ran in the
+#    client and its request to the web pod timed out (dropped, not refused).
 deadline=$((SECONDS + TIMEOUT))
-while client_reaches_web; do
-  ((SECONDS < deadline)) || fail "The rule was added on ${NODE}, but the client still reaches web."
+until client_error_is "$NS" "$WEB_IP" "wget: download timed out"; do
+  ((SECONDS < deadline)) || fail "The rule was added on ${NODE}, but the break could not be confirmed (the client's request to ${WEB_IP} must time out)."
   sleep 3
 done
 

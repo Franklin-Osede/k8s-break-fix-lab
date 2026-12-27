@@ -70,6 +70,8 @@ cmd_reveal() {
 
 cmd_check() {
   local rc=0
+  # The same lock from reading the state to marking it (see state_mark_recovered).
+  lab_lock
   load_recorded
   "${LAB_ROOT}/scenarios/${SCENARIO}/verify.sh" "$NODE" || rc=$?
   # verify.sh already updates the state; doing it here too keeps check's

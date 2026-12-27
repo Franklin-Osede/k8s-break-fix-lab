@@ -104,15 +104,15 @@ kubectl -n "$NS" rollout status deployment/web --timeout="${TIMEOUT}s" >/dev/nul
 kubectl -n "$NS" wait pod client --for=condition=Ready --timeout="${TIMEOUT}s" >/dev/null 2>&1 ||
   fail "The client pod did not become ready."
 
-# Returns 0 if the client gets the nginx page through the Service name.
-client_reaches_web() {
-  kubectl -n "$NS" exec client -- wget -qO- -T 3 "http://web/" 2>/dev/null | grep -q 'Welcome to nginx'
-}
+web_ip="$(kubectl -n "$NS" get pods -l app=web -o jsonpath='{.items[0].status.podIP}')" && [[ -n "$web_ip" ]] ||
+  fail "Could not read the web pod IP."
+cluster_ip="$(kubectl -n "$NS" get service web -o jsonpath='{.spec.clusterIP}')" && [[ -n "$cluster_ip" ]] ||
+  fail "Could not read the ClusterIP of Service web."
 
 # 2. Baseline: the Service must work BEFORE we break it.
 deadline=$((SECONDS + TIMEOUT))
-until client_reaches_web; do
-  ((SECONDS < deadline)) || fail "The client cannot reach http://web even before the injection."
+until client_gets_page "$NS" web && service_resolves_everywhere "$NS" web "$cluster_ip"; do
+  ((SECONDS < deadline)) || fail "The client cannot reach http://web, or web does not resolve to ${cluster_ip} on every CoreDNS pod, even before the injection."
   sleep 3
 done
 log "Baseline OK: client on ${NODE} reaches http://web (pod on ${OTHER})."
@@ -123,10 +123,21 @@ kubectl -n "$NS" patch service web --type merge \
   -p "{\"spec\":{\"selector\":${BROKEN_SELECTOR}}}" >/dev/null ||
   fail "Could not patch the web Service."
 
-# 4. Only mark the scenario active once the client really cannot reach web.
+# Returns 0 if the EndpointSlices of web were read and none has a ready endpoint.
+no_ready_endpoints() {
+  local o
+  o="$(kubectl -n "$NS" get endpointslices -l kubernetes.io/service-name=web \
+    -o jsonpath='{range .items[*].endpoints[*]}{.conditions.ready}{"\n"}{end}' 2>/dev/null)" || return 1
+  ! grep -q '^true$' <<<"$o"
+}
+
+# 4. Only mark the scenario active on evidence of exactly this break: the
+#    Service has no ready endpoint, the web pod still answers directly, and the
+#    ClusterIP itself refuses the client. An API error is never evidence.
 deadline=$((SECONDS + TIMEOUT))
-while client_reaches_web; do
-  ((SECONDS < deadline)) || fail "The Service was changed, but the client still reaches http://web."
+until no_ready_endpoints && client_gets_page "$NS" "$web_ip" &&
+  client_error_is "$NS" web "wget: can't connect to remote host (${cluster_ip}): Connection refused"; do
+  ((SECONDS < deadline)) || fail "The Service was changed, but the break could not be confirmed (no ready endpoint, the web pod answering directly, and ${cluster_ip} refusing the client)."
   sleep 3
 done
 

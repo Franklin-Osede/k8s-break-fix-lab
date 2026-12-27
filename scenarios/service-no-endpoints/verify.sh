@@ -29,6 +29,9 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/lib.sh"
 [[ "$TIMEOUT" =~ ^[0-9]+$ ]] || die "VERIFY_TIMEOUT must be a whole number of seconds."
 
 require_lab_context
+# One lab operation at a time: no inject or reset can start while this looks at
+# the cluster (reset.sh and selftest.sh already hold the lock).
+lab_lock
 
 owner="$(kubectl get namespace "$NS" -o jsonpath='{.metadata.labels.k8s-break-fix-lab/scenario}' 2>/dev/null || true)"
 if [[ "$owner" != "$SCENARIO" ]]; then
@@ -56,7 +59,7 @@ if ((ONCE == 1)); then
 fi
 while true; do
   reach=fail
-  kubectl -n "$NS" exec client -- wget -qO- -T 3 "http://web/" 2>/dev/null | grep -q 'Welcome to nginx' && reach=ok
+  client_gets_page "$NS" web && reach=ok
 
   # An API error is exit 2, never "0 endpoints" (which would read as not fixed).
   if ! slices="$(kubectl -n "$NS" get endpointslices -l kubernetes.io/service-name=web \

@@ -5,10 +5,11 @@
 # reset scripts and answers simple checks.
 # MOCK_SSH_EXEC=1: remote scripts sent with "sudo -n bash -s" really run, with
 # /var/lib and /etc/kubernetes mapped under $MOCK_STATE/root and systemctl
-# replaced by a no-op, so the node-side logic of inject/reset is exercised.
+# replaced by a marker file (kubelet-restarted), so the node-side logic of inject/reset is exercised.
 # MOCK_SSH_CUT_FILE=<file>: if the file exists, the NEXT executed remote script
 # runs only its first N lines (N read from the file, which is then removed) and
 # ssh exits 255, as if the connection dropped right after line N.
+# service-started       marker: a remote command asked to start a service
 # MOCK_KUBELET=<state>  what "systemctl is-active kubelet" prints (default active)
 # MOCK_CONTAINERD=<state>, MOCK_CRI=<cri-ok|cri-down>  Lab 3 verify's node check
 # MOCK_APISERVER_LOG=<text>  the newest kube-apiserver log (Lab 4 inject evidence)
@@ -24,7 +25,8 @@ case "$cmd" in
   *"bash -s"*)
     if [[ "${MOCK_SSH_EXEC:-}" == 1 ]]; then
       script="$(sed -e "s#/var/lib/#${root}/var/lib/#g" -e "s#/etc/kubernetes/#${root}/etc/kubernetes/#g" \
-        -e 's#systemctl restart kubelet#true#g')"
+        -e "s#systemctl restart kubelet#touch ${MOCK_STATE}/kubelet-restarted#g" \
+        -e "s#systemctl is-active --quiet kubelet#test ${MOCK_KUBELET:-active} = active#g")"
       if [[ -n "${MOCK_SSH_CUT_FILE:-}" && -f "$MOCK_SSH_CUT_FILE" ]]; then
         n="$(cat "$MOCK_SSH_CUT_FILE")"; rm -f "$MOCK_SSH_CUT_FILE"
         bash -c "$(head -n "$n" <<<"$script")" || true
@@ -100,6 +102,10 @@ case "$cmd" in
     echo "${MOCK_CONTAINERD_STOPPED:-}"
     ;;
   *"systemctl show kubelet"*) echo "${MOCK_KUBELET:-active} 0" ;;
+  *"sudo -n systemctl start "*)
+    # Labs 1 and 3 reset: a marker, so a case can see that a service was started.
+    touch "$MOCK_STATE/service-started"
+    ;;
   *"systemctl is-active"*) echo "${MOCK_KUBELET:-active}" ;;
   *) exit 0 ;;
 esac

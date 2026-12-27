@@ -21,6 +21,8 @@ NS="break-fix-app"
 
 # shellcheck source=SCRIPTDIR/../../scripts/lib.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/lib.sh"
+# shellcheck source=SCRIPTDIR/lib-coredns.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-coredns.sh"
 
 [[ "$TIMEOUT" =~ ^[0-9]+$ ]] || die "INJECT_TIMEOUT must be a whole number of seconds."
 
@@ -28,6 +30,7 @@ DIR="${STATE_DIR}/${SCENARIO}"
 ORIG="${DIR}/Corefile.orig"
 BROKEN="${DIR}/Corefile.injected"
 SHA="${DIR}/injected.sha256"
+LIVE="${DIR}/Corefile.live"
 
 # Safety first: opt-in switch, right cluster, nothing pending, worker only.
 require_lab_switch
@@ -44,19 +47,17 @@ if kubectl get namespace "$NS" >/dev/null 2>&1; then
   die "Namespace ${NS} already exists (from an earlier run). Run 'scripts/random.sh reset' or that scenario's reset.sh first."
 fi
 
-corefile_sha() { kubectl -n kube-system get configmap coredns -o jsonpath='{.data.Corefile}' | sha256sum | awk '{print $1}'; }
-
-kubectl -n kube-system get configmap coredns -o jsonpath='{.data.Corefile}' | grep -q 'kubernetes cluster\.local ' ||
+mkdir -p "$DIR"
+chmod 700 "$DIR"
+read_corefile "$LIVE" || die "Cannot read the CoreDNS ConfigMap."
+grep -q 'kubernetes cluster\.local ' "$LIVE" || {
+  # A record from an earlier run whose change is still live gets a better message.
+  [[ -f "$SHA" && "$(file_sha "$LIVE")" == "$(cat "$SHA")" ]] &&
+    die "The CoreDNS change from an earlier injection is still live. Run ./reset.sh first."
   die "The CoreDNS Corefile has no 'kubernetes cluster.local' block; refusing to inject."
-
-# A record from an earlier run: refuse if that injection is still live,
-# otherwise it is stale (fixed by hand) and can go.
-# If the Corefile cannot be read, stop: never treat "could not look" as stale.
-if [[ -f "$SHA" ]]; then
-  live="$(corefile_sha)" || die "Cannot read the CoreDNS ConfigMap."
-  [[ "$live" == "$(cat "$SHA")" ]] && die "The CoreDNS change from an earlier injection is still live. Run ./reset.sh first."
-  rm -f "$ORIG" "$BROKEN" "$SHA"
-fi
+}
+# Any record left is stale: the Corefile was read, and it is not the broken one.
+rm -f "$ORIG" "$BROKEN" "$SHA"
 
 state_write "$SCENARIO" "$NODE" injecting
 
@@ -126,14 +127,13 @@ kubectl -n "$NS" rollout status deployment/web --timeout="${TIMEOUT}s" >/dev/nul
 kubectl -n "$NS" wait pod client --for=condition=Ready --timeout="${TIMEOUT}s" >/dev/null 2>&1 ||
   fail "The client pod did not become ready."
 
-client_reaches_web() {
-  kubectl -n "$NS" exec client -- wget -qO- -T 3 "http://web/" 2>/dev/null | grep -q 'Welcome to nginx'
-}
+cluster_ip="$(kubectl -n "$NS" get service web -o jsonpath='{.spec.clusterIP}')" && [[ -n "$cluster_ip" ]] ||
+  fail "Could not read the ClusterIP of Service web."
 
 # 2. Baseline: the name must work BEFORE we break DNS.
 deadline=$((SECONDS + TIMEOUT))
-until client_reaches_web; do
-  ((SECONDS < deadline)) || fail "The client cannot reach http://web even before the injection."
+until client_gets_page "$NS" web && service_resolves_everywhere "$NS" web "$cluster_ip"; do
+  ((SECONDS < deadline)) || fail "The client cannot reach http://web, or web does not resolve to ${cluster_ip} on every CoreDNS pod, even before the injection."
   sleep 3
 done
 log "Baseline OK: client on ${NODE} reaches http://web (pod on ${OTHER})."
@@ -142,21 +142,25 @@ log "Baseline OK: client on ${NODE} reaches http://web (pod on ${OTHER})."
 #    cluster changes: the exact original Corefile and the checksum of the
 #    broken one. If this script is interrupted at any point after the patch,
 #    reset.sh can still recognise the change and restore the original.
-mkdir -p "$DIR"
-chmod 700 "$DIR"
-kubectl -n kube-system get configmap coredns -o jsonpath='{.data.Corefile}' >"$ORIG" || fail "Could not save the Corefile."
+read_corefile "$ORIG" || fail "Could not save the Corefile."
 sed 's/kubernetes cluster\.local /kubernets cluster.local /' "$ORIG" >"$BROKEN"
 cmp -s "$ORIG" "$BROKEN" && fail "The Corefile edit did not apply."
-data="$(kubectl create configmap coredns -n kube-system --from-file=Corefile="$BROKEN" --dry-run=client -o jsonpath='{.data}')" ||
-  fail "Could not build the ConfigMap patch."
-sha256sum <"$BROKEN" | awk '{print $1}' >"$SHA"
+file_sha "$BROKEN" >"${SHA}.tmp"
+mv -f "${SHA}.tmp" "$SHA"
 
-kubectl -n kube-system patch configmap coredns --type merge -p "{\"data\":${data}}" >/dev/null ||
-  fail "Could not patch the CoreDNS ConfigMap."
+if ! write_corefile "$BROKEN" "$CF_RV"; then
+  # Rejected (somebody changed the ConfigMap), or applied and the answer lost?
+  # Only drop the records if a new read proves our change is not there;
+  # otherwise reset.sh needs them.
+  if read_corefile "$LIVE" && [[ "$(file_sha "$LIVE")" != "$(cat "$SHA")" ]]; then
+    rm -f "$ORIG" "$BROKEN" "$SHA"
+  fi
+  fail "Could not patch the CoreDNS ConfigMap (did it change since it was read?)."
+fi
 
 # The live Corefile must now be exactly the broken one we recorded.
-live="$(corefile_sha)" || fail "Cannot read the CoreDNS ConfigMap after the patch."
-[[ "$live" == "$(cat "$SHA")" ]] || fail "The live Corefile does not match the recorded change."
+read_corefile "$LIVE" || fail "Cannot read the CoreDNS ConfigMap after the patch."
+[[ "$(file_sha "$LIVE")" == "$(cat "$SHA")" ]] || fail "The live Corefile does not match the recorded change."
 
 # Running CoreDNS pods would ignore an invalid Corefile (their reload plugin
 # keeps the last good one). Replacing them makes the new config take effect:
@@ -187,12 +191,14 @@ until dns_endpoints_gone && coredns_crashed; do
 done
 log "CoreDNS is crashing on the broken Corefile and kube-dns has no ready endpoints."
 
-# 4. Only mark the scenario active once the name really fails.
+# 4. Only mark the scenario active on evidence that only the name fails: wget
+#    ran in the client and could not resolve "web", while the ClusterIP answers.
 deadline=$((SECONDS + TIMEOUT))
-while client_reaches_web; do
-  ((SECONDS < deadline)) || fail "CoreDNS was broken, but the client still reaches http://web by name."
+until client_error_is "$NS" web "wget: bad address 'web'" && client_gets_page "$NS" "$cluster_ip"; do
+  ((SECONDS < deadline)) || fail "CoreDNS was broken, but the break could not be confirmed (web must not resolve from the client, and ${cluster_ip} must answer)."
   sleep 3
 done
 
+rm -f "$LIVE"
 state_write "$SCENARIO" "$NODE" active
 log "Injection complete: CoreDNS cannot parse its Corefile, so cluster names do not resolve."

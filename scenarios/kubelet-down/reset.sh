@@ -15,10 +15,15 @@ require_lab_switch
 require_lab_context
 require_worker_node "$NODE"
 
-# Start the kubelet only if it is not already running.
-lab_ssh "$NODE" 'systemctl is-active --quiet kubelet || sudo -n systemctl start kubelet' ||
-  die "Could not start the kubelet on ${NODE} (ssh or sudo error)."
-log "kubelet start requested on ${NODE}; waiting for the node to become Ready."
+# Start the kubelet only if this scenario's injection is still pending on this node:
+# a kubelet somebody else stopped is not ours to start.
+if state_is_pending kubelet-down "$NODE"; then
+  lab_ssh "$NODE" 'systemctl is-active --quiet kubelet || sudo -n systemctl start kubelet' ||
+    die "Could not start the kubelet on ${NODE} (ssh or sudo error)."
+  log "kubelet start requested on ${NODE}; waiting for the node to become Ready."
+else
+  log "No pending kubelet-down injection recorded on ${NODE}; kubelet left as it is. Checking node health."
+fi
 
 # Confirm recovery; verify.sh marks the state as recovered on success.
 "${SCRIPT_DIR}/verify.sh" "$NODE"
