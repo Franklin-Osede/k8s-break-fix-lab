@@ -2,7 +2,7 @@
 # Labs 5 to 10: between reset's checks and its deletion somebody replaces the
 # namespace by one with the same name, labels and annotations. The deletion is by
 # UID, so the API rejects it. The next reset must not take it for ours either:
-# the recorded UID is another one. Regressions: reset deleted by name (Codex's
+# its UID is not the recorded one. Regressions: reset deleted by name (Codex's
 # review of e2cb3d9); the second reset only compared the mark and deleted the
 # new namespace (Codex's review of fae2415).
 source "$(dirname "$0")/_lib.sh"
@@ -18,7 +18,7 @@ for lab in cni-cross-node service-no-endpoints service-wrong-targetport coredns-
   for n in 2 3; do
     rc=0; "$R/scenarios/$lab/reset.sh" >/dev/null 2>&1 || rc=$?
     [[ -e "$MOCK_STATE/ns" ]] || fail "$lab: reset $n deleted a namespace with another UID"
-    expect_eq "$rc" 2 "$lab: reset $n: same mark, another UID: an error"
+    expect_eq "$rc" 2 "$lab: reset $n: another UID: an error"
     expect_ne "$(state_status)" recovered "$lab: reset $n: state not recovered"
   done
 done

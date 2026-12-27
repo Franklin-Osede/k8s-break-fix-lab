@@ -158,28 +158,14 @@ require_control_plane_node() {
 }
 
 # --- The shared namespace of the client/web scenarios -------------------------
-# Ownership needs more than a name and a label. Each injection creates the
-# namespace with a unique mark (an annotation) in one exclusive operation:
-# `kubectl create` fails if it already exists, so one is never adopted. Mark AND
-# UID are then recorded together, and every reset needs both to match. A
-# namespace that took the name has another UID, even with everything else copied.
-#   NS_RECORD_FILE   "<mark> <uid>" of the namespace this lab created last. A new
-#                    attempt never touches it until its own creation succeeded.
-#   NS_PENDING_FILE  "<mark>" of a creation whose result is not known yet
-#                    (interrupted, or the API's answer was lost), or
-#                    "<mark> <uid>" once it is known. One rename then turns it
-#                    into the record, so there is no step that can fail halfway.
-# A recorded UID always wins: nothing read from the cluster later replaces it.
-NS_RECORD_FILE="${STATE_DIR}/namespace-record"
-NS_PENDING_FILE="${STATE_DIR}/namespace-pending"
-
-# A unique id for something this lab creates. Letters, digits and "-" only.
-new_mark() { printf '%s-%s-%s' "$(date -u +%Y%m%dT%H%M%SZ)" "$$" "$RANDOM"; }
-
-# Writes file <file> with one line, whole or not at all.
-write_record() { # <file> <line>
-  mkdir -p "$STATE_DIR" && printf '%s\n' "$2" >"$1.tmp" && mv -f "$1.tmp" "$1"
-}
+# One rule decides ownership: the namespace is ours only if its UID is the one
+# the API server returned when this lab created it. A UID is never reused and
+# cannot be copied, unlike a name, a label or an annotation. It is recorded once,
+# right after the creation, and never deduced later from the cluster. If the
+# record is missing, unreadable or malformed, or the UID is another one, nothing
+# is deleted: reset stops and prints the command to do it by hand.
+NS_UID_FILE="${STATE_DIR}/namespace-uid"
+UID_FORMAT='^[A-Za-z0-9-]+$'
 
 # Refuses if the namespace exists, and also if that cannot be read: "could not
 # look" is never "not there".
@@ -191,62 +177,40 @@ require_namespace_absent() { # <ns>
     die "Namespace $1 already exists (from an earlier run). Run 'scripts/random.sh reset' or that scenario's reset.sh first."
 }
 
-# Settles a creation whose result is not known: if the namespace carries the
-# pending mark, it is ours and is recorded with its UID; otherwise the creation
-# never happened. Returns 1 if that cannot be done now (still pending).
-settle_pending_namespace() { # <ns>
-  local mark uid recorded="" info
-  [[ -f "$NS_PENDING_FILE" ]] || return 0
-  read -r mark uid <"$NS_PENDING_FILE" || true
-  [[ ! -f "$NS_RECORD_FILE" ]] || read -r recorded _ <"$NS_RECORD_FILE" || true
-  if [[ -n "$mark" && "$mark" == "$recorded" ]]; then
-    # Already recorded with its UID, which wins. The leftover is harmless.
-    rm -f "$NS_PENDING_FILE" || true
-    return 0
-  fi
-  if [[ -z "$uid" ]]; then
-    info="$(kubectl get namespace "$1" --ignore-not-found \
-      -o jsonpath='{.metadata.annotations.k8s-break-fix-lab/injection} {.metadata.uid}')" || return 1
-    if [[ -z "$mark" || "$info" != "$mark "?* ]]; then
-      rm -f "$NS_PENDING_FILE"
-      return
-    fi
-    write_record "$NS_PENDING_FILE" "$info" || return 1
-  fi
-  mv -f "$NS_PENDING_FILE" "$NS_RECORD_FILE"
-}
-
-# Forgets the namespace once it is gone. The pending file goes first: if it
-# cannot be removed the record stays, so its UID keeps winning.
-forget_namespace() {
-  rm -f "$NS_PENDING_FILE" && rm -f "$NS_RECORD_FILE"
-}
-
-create_owned_namespace() {
-  local ns="$1" scenario="$2" mark uid
-  settle_pending_namespace "$ns" || return 1
-  mark="$(new_mark)"
-  write_record "$NS_PENDING_FILE" "$mark" || return 1
+# Creates the namespace in one exclusive operation: `kubectl create` fails if it
+# already exists (or the API does not answer), so one is never adopted. The
+# record of an earlier namespace is replaced only after that succeeded, when the
+# earlier one is certainly gone.
+create_owned_namespace() { # <ns> <scenario>
+  local uid
   uid="$(
     kubectl create -f - -o jsonpath='{.metadata.uid}' <<YAML
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: ${ns}
+  name: $1
   labels:
     app.kubernetes.io/part-of: k8s-break-fix-lab
-    k8s-break-fix-lab/scenario: ${scenario}
-  annotations:
-    k8s-break-fix-lab/injection: "${mark}"
+    k8s-break-fix-lab/scenario: $2
 YAML
-  )" || {
-    # Refused, or created and the answer lost? Look; if that fails too, the
-    # attempt stays pending and the next reset settles it.
-    settle_pending_namespace "$ns" || true
+  )" || return 1
+  [[ "$uid" =~ $UID_FORMAT ]] || return 1
+  if ! { mkdir -p "$STATE_DIR" && printf '%s\n' "$uid" >"${NS_UID_FILE}.tmp" && mv -f "${NS_UID_FILE}.tmp" "$NS_UID_FILE"; }; then
+    # Without a record no reset could ever delete it, but here the UID is still
+    # known for certain: undo the creation now.
+    log "Cannot record the UID of namespace $1 in ${NS_UID_FILE}; deleting the namespace again."
+    delete_namespace_by_uid "$1" "$uid" || log "That failed too. Delete it yourself: kubectl delete namespace $1"
     return 1
-  }
-  [[ "$uid" =~ ^[A-Za-z0-9-]+$ ]] || return 1
-  write_record "$NS_PENDING_FILE" "$mark $uid" && mv -f "$NS_PENDING_FILE" "$NS_RECORD_FILE"
+  fi
+}
+
+# Asks the API server to delete namespace <ns>, only if its UID is <uid> (a
+# precondition the server checks): one that took the name is never deleted.
+delete_namespace_by_uid() { # <ns> <uid>
+  [[ "$2" =~ $UID_FORMAT ]] || return 1
+  kubectl delete --raw "/api/v1/namespaces/$1" -f - >/dev/null <<JSON
+{"kind":"DeleteOptions","apiVersion":"v1","preconditions":{"uid":"$2"}}
+JSON
 }
 
 # Prints the first Ready worker node other than the given one (empty if none).
@@ -303,46 +267,48 @@ client_error_is() { # <ns> <host> <line>
   ((rc != 0)) && grep -qxF -- "$3" <<<"$o"
 }
 
-# ONE read of namespace <ns>. Sets NS_STATE to "absent", "ours" (it has this
-# scenario's label, and its mark AND its UID are the recorded ones) or "foreign"
-# (another label; logged), and NS_UID. A failed lookup is an error, never
-# "absent". This scenario's label without the recorded mark and UID is an error
-# too: ownership cannot be proven, so nothing is touched.
+# ONE read of namespace <ns>. Sets NS_STATE to "absent", "ours" (this scenario's
+# label and the recorded UID) or "foreign" (another label; logged), and NS_UID.
+# A failed lookup is an error, never "absent". This scenario's label with any
+# doubt about the UID is an error too, and the record is left as it is.
 read_scenario_namespace() { # <ns> <scenario>
-  local info label mark
+  local info label recorded why=""
   NS_STATE=absent NS_UID=""
-  settle_pending_namespace "$1" ||
-    die "Cannot read namespace $1 (is the API server reachable?); state not changed."
   info="$(kubectl get namespace "$1" --ignore-not-found \
-    -o jsonpath='{.metadata.uid}|{.metadata.labels.k8s-break-fix-lab/scenario}|{.metadata.annotations.k8s-break-fix-lab/injection}')" ||
+    -o jsonpath='{.metadata.uid}|{.metadata.labels.k8s-break-fix-lab/scenario}')" ||
     die "Cannot read namespace $1 (is the API server reachable?); state not changed."
   if [[ -z "$info" ]]; then
-    forget_namespace || die "Cannot remove the records of namespace $1 in ${STATE_DIR}."
+    forget_namespace
     return 0
   fi
-  IFS='|' read -r NS_UID label mark <<<"$info"
-  [[ -n "$NS_UID" ]] || die "Namespace $1 was read without a UID; state not changed."
+  IFS='|' read -r NS_UID label <<<"$info"
+  [[ "$NS_UID" =~ $UID_FORMAT ]] || die "Namespace $1 was read without a valid UID; state not changed."
   if [[ "$label" != "$2" ]]; then
     NS_STATE=foreign
     log "Namespace $1 exists but was not created by $2 (label: '${label:-none}'); left untouched."
     return 0
   fi
-  [[ -n "$mark" && "$mark $NS_UID" == "$(cat "$NS_RECORD_FILE" 2>/dev/null)" ]] ||
-    die "Namespace $1 has the label of $2 but is not the one this lab recorded (mark and UID in ${NS_RECORD_FILE}); left untouched. If it is not somebody else's, delete it yourself: kubectl delete namespace $1"
+  if ! recorded="$(cat "$NS_UID_FILE" 2>/dev/null)"; then
+    why="there is no readable record of the namespace this lab created"
+  elif [[ ! "$recorded" =~ $UID_FORMAT ]]; then
+    why="the record is malformed"
+  elif [[ "$recorded" != "$NS_UID" ]]; then
+    why="this lab created the one with UID ${recorded}"
+  fi
+  [[ -z "$why" ]] ||
+    die "Namespace $1 (UID ${NS_UID}) has the label of $2, but ${why} (${NS_UID_FILE}); left untouched. If it is not somebody else's, delete it yourself: kubectl delete namespace $1"
   # shellcheck disable=SC2034  # used by the reset.sh scripts
   NS_STATE=ours
 }
 
-# Deletes the namespace <ns> whose UID is <uid> and waits until it is gone. The
-# UID is a precondition checked by the API server: a namespace with the same
-# name but another UID is never deleted.
+# Forgets the namespace once it is gone. If that fails, the old UID stays: it is
+# harmless, because no other namespace can ever have it.
+forget_namespace() { rm -f "$NS_UID_FILE" 2>/dev/null || true; }
+
+# Deletes the namespace <ns> whose UID is <uid> and waits until it is gone.
 delete_scenario_namespace() { # <ns> <uid> <timeout in seconds>
-  local now deadline ok=1
-  [[ "$2" =~ ^[A-Za-z0-9-]+$ ]] || die "No valid UID for namespace $1; nothing deleted."
-  kubectl delete --raw "/api/v1/namespaces/$1" -f - >/dev/null <<JSON || ok=0
-{"kind":"DeleteOptions","apiVersion":"v1","preconditions":{"uid":"$2"}}
-JSON
-  if ((ok == 0)); then
+  local now deadline
+  if ! delete_namespace_by_uid "$1" "$2"; then
     # Fine only if it is already gone, or ours and already being deleted.
     now="$(kubectl get namespace "$1" --ignore-not-found -o jsonpath='{.metadata.uid}|{.metadata.deletionTimestamp}')" &&
       [[ -z "$now" || "$now" == "$2|"?* ]] ||
@@ -353,7 +319,7 @@ JSON
     ((SECONDS < deadline)) || die "Namespace $1 was not deleted within $3s."
     sleep 1
   done
-  forget_namespace || die "Namespace $1 deleted, but its records in ${STATE_DIR} cannot be removed."
+  forget_namespace
   log "Namespace $1 deleted."
 }
 
@@ -382,15 +348,18 @@ record_probe() { # <id>
 }
 
 # Deletes the pods of every recorded id (and only those). Returns 1 if any
-# deletion failed; its id stays recorded.
+# deletion failed or a line is not an id, which stay recorded, or if the record
+# cannot be read, which leaves it as it is.
 delete_recorded_probes() {
-  local id left=""
-  [[ -f "$PROBE_FILE" ]] || return 0
+  local ids id left=""
+  [[ -e "$PROBE_FILE" ]] || return 0
+  ids="$(cat "$PROBE_FILE")" || return 1
   while IFS= read -r id; do
-    [[ "$id" =~ ^[0-9]+-[0-9]+-[0-9]+$ ]] || continue
-    kubectl delete pod -n default -l "k8s-break-fix-lab/probe=${id}" --ignore-not-found --wait=false >/dev/null 2>&1 </dev/null ||
+    [[ -n "$id" ]] || continue
+    [[ "$id" =~ ^[0-9]+-[0-9]+-[0-9]+$ ]] &&
+      kubectl delete pod -n default -l "k8s-break-fix-lab/probe=${id}" --ignore-not-found --wait=false >/dev/null 2>&1 </dev/null ||
       left+="${id}"$'\n'
-  done <"$PROBE_FILE"
+  done <<<"$ids"
   if [[ -n "$left" ]]; then
     printf '%s' "$left" >"${PROBE_FILE}.tmp" && mv -f "${PROBE_FILE}.tmp" "$PROBE_FILE"
     return 1

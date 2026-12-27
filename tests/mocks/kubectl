@@ -205,9 +205,7 @@ if "get namespace" in j:
     if not ns_exists:
         out("", 0 if "--ignore-not-found" in j else 1)
     if "{.metadata.uid}|{.metadata.labels" in j:
-        out("%s|%s|%s" % (ns_uid, owner, ns_mark))
-    if "lab/injection} {.metadata.uid}" in j:
-        out(ns_mark + " " + ns_uid)
+        out("%s|%s%s" % (ns_uid, owner, "|" + ns_mark if "annotations" in j else ""))
     if "{.metadata.uid}|{.metadata.deletionTimestamp}" in j:
         out(ns_uid + "|")
     if "{.metadata.uid}" in j:
