@@ -5,7 +5,8 @@
 # Regressions (found by Codex's reviews of b6afdb2 and 16fd91e): ownership was
 # deduced from a mark on the namespace when the record was unreadable or a
 # rename had failed, so a namespace that copied the mark was deleted; and a
-# stale pending file replaced the valid record.
+# stale pending file replaced the valid record; and a NUL byte, which Bash drops,
+# went unnoticed (review of ec82645).
 source "$(dirname "$0")/_lib.sh"
 lab="$R/scenarios/service-no-endpoints"; dir="$HOME/.k8s-break-fix"; rec="$dir/namespace-uid"
 snapshot() { (cd "$dir" && find . -name 'namespace-*' | sort | while read -r f; do echo "$f"; cat "$f" 2>/dev/null || true; done); }
@@ -30,6 +31,9 @@ rm -f "$rec"; stops "missing"
 mkdir "$rec"; stops "unreadable"; rmdir "$rec"
 : >"$rec"; stops "empty"
 echo 'x|y; z' >"$rec"; stops "malformed"
+printf '%s\0%s\n' "${uid:0:4}" "${uid:4}" >"$rec"; stops "NUL byte inside the right UID"
+printf '%s' "$uid" >"$rec"; stops "cut short (no final newline)"
+printf '%s\n%s\n' "$uid" "$uid" >"$rec"; stops "two lines"
 echo "uid-of-an-older-one" >"$rec"; stops "another UID"
 # A failed rename: the right UID is only in the temporary file.
 rm -f "$rec"; echo "$uid" >"$rec.tmp"; stops "only the temporary file"

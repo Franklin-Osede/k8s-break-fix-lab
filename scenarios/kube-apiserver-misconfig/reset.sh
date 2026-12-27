@@ -44,7 +44,7 @@ if [[ -f "$ORIG" && "$actual" == "$(sha256sum "$ORIG" | awk '{print $1}')" ]]; t
 fi
 [[ -f "$ORIG" && -f "$SHA" && "$actual" == "$(cat "$SHA")" ]] || exit 11
 cp -a "$ORIG" "$STAGE"
-mv -f "$STAGE" "$MANIFEST"
+mv -fT "$STAGE" "$MANIFEST"
 rm -f "$SHA" "$ORIG"
 REMOTE
 

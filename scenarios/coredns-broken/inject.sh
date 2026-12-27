@@ -144,7 +144,7 @@ read_corefile "$ORIG" || fail "Could not save the Corefile."
 sed 's/kubernetes cluster\.local /kubernets cluster.local /' "$ORIG" >"$BROKEN"
 cmp -s "$ORIG" "$BROKEN" && fail "The Corefile edit did not apply."
 file_sha "$BROKEN" >"${SHA}.tmp"
-mv -f "${SHA}.tmp" "$SHA"
+mv -fT "${SHA}.tmp" "$SHA"
 
 if ! write_corefile "$BROKEN" "$CF_RV"; then
   # Rejected (somebody changed the ConfigMap), or applied and the answer lost?

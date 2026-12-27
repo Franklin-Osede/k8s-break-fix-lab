@@ -27,6 +27,30 @@ die() {
 }
 
 # ---------------------------------------------------------------------------
+# Local records
+# ---------------------------------------------------------------------------
+# What this lab created is remembered in small files under STATE_DIR. They decide
+# what a reset may delete, so they are only written and read with these two.
+
+# Writes <file> with one <line>, whole or not at all, and reads it back. Fails if
+# <file> is a directory (mv alone would move the new file into it).
+write_record() { # <file> <line>
+  mkdir -p "$STATE_DIR" && printf '%s\n' "$2" >"$1.tmp" && mv -fT "$1.tmp" "$1" &&
+    [[ "$(read_record "$1")" == "$2" ]]
+}
+
+# Prints <file>, but only if Bash can represent it exactly: $(...) silently drops
+# NUL bytes, which could turn a corrupt record into a valid one. Fails if the
+# file is missing, unreadable, empty, has NUL bytes or lacks the final newline.
+read_record() { # <file>
+  local content
+  [[ -f "$1" ]] || return 1
+  content="$(cat "$1" 2>/dev/null | tr '\000' '?')" || return 1
+  [[ -n "$content" ]] && printf '%s\n' "$content" | cmp -s - "$1" || return 1
+  printf '%s\n' "$content"
+}
+
+# ---------------------------------------------------------------------------
 # Safety checks
 # ---------------------------------------------------------------------------
 
@@ -195,7 +219,7 @@ metadata:
 YAML
   )" || return 1
   [[ "$uid" =~ $UID_FORMAT ]] || return 1
-  if ! { mkdir -p "$STATE_DIR" && printf '%s\n' "$uid" >"${NS_UID_FILE}.tmp" && mv -f "${NS_UID_FILE}.tmp" "$NS_UID_FILE"; }; then
+  if ! write_record "$NS_UID_FILE" "$uid"; then
     # Without a record no reset could ever delete it, but here the UID is still
     # known for certain: undo the creation now.
     log "Cannot record the UID of namespace $1 in ${NS_UID_FILE}; deleting the namespace again."
@@ -288,8 +312,8 @@ read_scenario_namespace() { # <ns> <scenario>
     log "Namespace $1 exists but was not created by $2 (label: '${label:-none}'); left untouched."
     return 0
   fi
-  if ! recorded="$(cat "$NS_UID_FILE" 2>/dev/null)"; then
-    why="there is no readable record of the namespace this lab created"
+  if ! recorded="$(read_record "$NS_UID_FILE")"; then
+    why="there is no valid record of the namespace this lab created"
   elif [[ ! "$recorded" =~ $UID_FORMAT ]]; then
     why="the record is malformed"
   elif [[ "$recorded" != "$NS_UID" ]]; then
@@ -344,24 +368,27 @@ delete_incomplete_workload() { # <ns> <uid> <timeout in seconds>
 PROBE_FILE="${STATE_DIR}/verify-pods"
 
 record_probe() { # <id>
-  mkdir -p "$STATE_DIR" && printf '%s\n' "$1" >>"$PROBE_FILE"
+  # Whatever is still recorded must be cleaned up first, never overwritten.
+  [[ ! -e "$PROBE_FILE" ]] && write_record "$PROBE_FILE" "$1"
 }
 
-# Deletes the pods of every recorded id (and only those). Returns 1 if any
-# deletion failed or a line is not an id, which stay recorded, or if the record
-# cannot be read, which leaves it as it is.
+# Deletes the pods of every recorded id (and only those). The whole record is
+# checked before anything is deleted: if it is not valid, nothing is, and it is
+# left as it is. Returns 1 then, and also if a deletion failed (those ids stay
+# recorded).
 delete_recorded_probes() {
   local ids id left=""
   [[ -e "$PROBE_FILE" ]] || return 0
-  ids="$(cat "$PROBE_FILE")" || return 1
+  ids="$(read_record "$PROBE_FILE")" || return 1
   while IFS= read -r id; do
-    [[ -n "$id" ]] || continue
-    [[ "$id" =~ ^[0-9]+-[0-9]+-[0-9]+$ ]] &&
-      kubectl delete pod -n default -l "k8s-break-fix-lab/probe=${id}" --ignore-not-found --wait=false >/dev/null 2>&1 </dev/null ||
-      left+="${id}"$'\n'
+    [[ "$id" =~ ^[0-9]+-[0-9]+-[0-9]+$ ]] || return 1
+  done <<<"$ids"
+  while IFS= read -r id; do
+    kubectl delete pod -n default -l "k8s-break-fix-lab/probe=${id}" --ignore-not-found --wait=false >/dev/null 2>&1 </dev/null ||
+      left+="${left:+$'\n'}${id}"
   done <<<"$ids"
   if [[ -n "$left" ]]; then
-    printf '%s' "$left" >"${PROBE_FILE}.tmp" && mv -f "${PROBE_FILE}.tmp" "$PROBE_FILE"
+    write_record "$PROBE_FILE" "$left" || true
     return 1
   fi
   rm -f "$PROBE_FILE"
@@ -419,7 +446,7 @@ state_write() {
   printf 'scenario=%s\nnode=%s\ntimestamp=%s\nstatus=%s\n' \
     "$scenario" "$node" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$status" >"$tmp"
   chmod 600 "$tmp"
-  mv -f "$tmp" "$STATE_FILE"
+  mv -fT "$tmp" "$STATE_FILE"
 }
 
 # Print one value from the state file (empty if missing).

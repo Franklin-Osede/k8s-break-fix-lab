@@ -37,6 +37,8 @@ rm -f "$DIR/record.tmp"
 [[ ! -e "$DIR/port" ]] || exit 14
 [[ -f "$DIR/record" ]] || exit 10
 read -r port mark <"$DIR/record" || true
+# Byte for byte: read drops NUL bytes, which could make a corrupt record valid.
+printf '%s %s\n' "$port" "$mark" | cmp -s - "$DIR/record" || { echo "the record $DIR/record is malformed" >&2; exit 13; }
 [[ "$port" =~ ^[0-9]+$ && "$mark" =~ ^node-hardening-[0-9A-Z-]+$ ]] || { echo "the record $DIR/record is malformed" >&2; exit 13; }
 
 rules="$(iptables -w 5 -S INPUT)" || exit 13

@@ -60,13 +60,13 @@ sed -i "s|^\([[:space:]]*clientCAFile:[[:space:]]*\).*\$|\1${broken}|" "$NEW"
 grep -q "clientCAFile: ${broken}\$" "$NEW" || { rm -f "$NEW"; echo "edit did not apply" >&2; exit 3; }
 
 cp -a "$CONFIG" "$DIR/config.yaml.orig.tmp"
-mv -f "$DIR/config.yaml.orig.tmp" "$DIR/config.yaml.orig"
+mv -fT "$DIR/config.yaml.orig.tmp" "$DIR/config.yaml.orig"
 sha256sum "$NEW" | awk '{print $1}' >"$DIR/injected.sha256.tmp"
-mv -f "$DIR/injected.sha256.tmp" "$DIR/injected.sha256"
+mv -fT "$DIR/injected.sha256.tmp" "$DIR/injected.sha256"
 date -u '+%Y-%m-%d %H:%M:%S UTC' >"$DIR/swapped_at.tmp"
-mv -f "$DIR/swapped_at.tmp" "$DIR/swapped_at"
+mv -fT "$DIR/swapped_at.tmp" "$DIR/swapped_at"
 
-mv -f "$NEW" "$CONFIG"
+mv -fT "$NEW" "$CONFIG"
 systemctl restart kubelet
 REMOTE
 

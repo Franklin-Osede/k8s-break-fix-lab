@@ -10,6 +10,7 @@ Environment switches:
   API_NS=down           only namespace lookups fail
   DNS_ALWAYS_BROKEN=1   name resolution fails even with a correct Corefile
   KILL_AFTER_PATCH=1    the caller is killed right after a ConfigMap patch
+  log-ns          every creation and deletion of the namespace, with its UID
   MOCK_NS_REPLACED=1    right before a deletion somebody replaces the namespace by one
                         with the same name and labels but another UID
   MOCK_NS_DELETE_FAIL=1 deleting the namespace fails
@@ -196,6 +197,7 @@ if a[:2] == ["create", "-f"]:
         open(NSM, "w").write(m.group(1) if m else "")
         ns_uid = "uid-ns-%d" % os.getpid()
         open(NSU, "w").write(ns_uid)
+        open(os.path.join(S, "log-ns"), "a").write("created %s\n" % ns_uid)
         if os.environ.get("MOCK_NS_CREATE_LOST"):
             sys.stderr.write("Unable to connect to the server: net/http: TLS handshake timeout\n")
             sys.exit(1)
@@ -241,6 +243,7 @@ if "delete namespace" in j or (a[:2] == ["delete", "--raw"] and a[2].endswith("/
             sys.stderr.write('Error from server (Conflict): Precondition failed: UID in precondition: %s, UID in object meta: %s\n' % (want, ns_uid))
             sys.exit(1)
     if ns_exists:
+        open(os.path.join(S, "log-ns"), "a").write("deleted %s%s\n" % (ns_uid, " by uid" if a[1] == "--raw" else ""))
         os.remove(NS)
     if os.path.exists(NOWL):
         os.remove(NOWL)

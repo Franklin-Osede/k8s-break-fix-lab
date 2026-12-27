@@ -144,7 +144,8 @@ DIR=/var/lib/k8s-break-fix/cni-cross-node
 rm -f "$DIR/record.tmp"
 [[ ! -e "$DIR/port" ]] || { echo "record of an older version of this lab: $DIR/port" >&2; exit 4; }
 if [[ -f "$DIR/record" ]]; then
-  read -r _ old <"$DIR/record" || true
+  read -r oldport old <"$DIR/record" || true
+  printf '%s %s\n' "$oldport" "$old" | cmp -s - "$DIR/record" || { echo "the record $DIR/record is malformed" >&2; exit 5; }
   [[ "$old" =~ ^node-hardening-[0-9A-Z-]+$ ]] || { echo "the record $DIR/record is malformed" >&2; exit 5; }
   rules="$(iptables -w 5 -S INPUT)" || exit 5
   grep -q '^-P INPUT ' <<<"$rules" || { echo "unexpected iptables output" >&2; exit 5; }
@@ -162,7 +163,7 @@ mkdir -p "$DIR"
 chmod 700 "$DIR"
 mark="node-hardening-$(date -u +%Y%m%dT%H%M%SZ)-$$-${RANDOM}"
 echo "$port $mark" >"$DIR/record.tmp"
-mv -f "$DIR/record.tmp" "$DIR/record"
+mv -fT "$DIR/record.tmp" "$DIR/record"
 iptables -w 5 -I INPUT 1 -p udp --dport "$port" -m comment --comment "$mark" -j DROP
 echo "$port $mark"
 REMOTE

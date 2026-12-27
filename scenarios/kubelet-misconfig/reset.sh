@@ -54,7 +54,7 @@ if [[ -f "$ORIG" && "$actual" == "$(sha256sum "$ORIG" | awk '{print $1}')" ]]; t
 fi
 if [[ -f "$ORIG" && -f "$SHA" && "$actual" == "$(cat "$SHA")" ]]; then
   cp -a "$ORIG" "$NEW"
-  mv -f "$NEW" "$CONFIG"
+  mv -fT "$NEW" "$CONFIG"
   systemctl restart kubelet
   # The injection is undone: remove its records so a second reset is a no-op.
   rm -f "$SHA" "$ORIG" "$AT"

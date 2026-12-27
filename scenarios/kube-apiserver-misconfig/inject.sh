@@ -59,10 +59,10 @@ sed 's|^\([[:space:]]*- --etcd-server\)s=|\1=|' "$MANIFEST" >"$NEW"
 chmod --reference="$MANIFEST" "$NEW"
 grep -q -- '- --etcd-server=' "$NEW" || { rm -f "$NEW"; echo "edit did not apply" >&2; exit 3; }
 cp -a "$MANIFEST" "$DIR/kube-apiserver.yaml.orig.tmp"
-mv -f "$DIR/kube-apiserver.yaml.orig.tmp" "$DIR/kube-apiserver.yaml.orig"
+mv -fT "$DIR/kube-apiserver.yaml.orig.tmp" "$DIR/kube-apiserver.yaml.orig"
 sha256sum "$NEW" | awk '{print $1}' >"$DIR/injected.sha256.tmp"
-mv -f "$DIR/injected.sha256.tmp" "$DIR/injected.sha256"
-mv -f "$NEW" "$MANIFEST"
+mv -fT "$DIR/injected.sha256.tmp" "$DIR/injected.sha256"
+mv -fT "$NEW" "$MANIFEST"
 REMOTE
 
 if ((rc != 0)); then

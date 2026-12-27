@@ -36,7 +36,7 @@ MARK_FILE="${STATE_DIR}/kube-proxy-broken-mark"
 # ends up in JSON and in the drill's command line, so nothing else may pass.
 recorded_mark() {
   local mark
-  mark="$(cat "$MARK_FILE" 2>/dev/null)" || return 1
+  mark="$(read_record "$MARK_FILE")" || return 1
   owner_generation "$mark" >/dev/null || return 1
   printf '%s' "$mark"
 }
