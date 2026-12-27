@@ -141,10 +141,12 @@ log "Baseline OK: client on ${NODE} reaches http://web (pod on ${OTHER})."
 cluster_ip="$(kubectl -n "$NS" get service web -o jsonpath='{.spec.clusterIP}')" && [[ -n "$cluster_ip" ]] ||
   fail "Could not read the ClusterIP of Service web."
 
-# 3. The break: the readiness probe asks for a path nginx does not serve.
+# 3. The break: the readiness probe asks for a path nginx does not serve. The
+#    patch tests the original path, so a change made meanwhile is kept. (Not the
+#    resourceVersion: the Deployment's status changes on its own.)
 kubectl -n "$NS" patch deployment web --type json \
-  -p "[{\"op\":\"replace\",\"path\":\"/spec/template/spec/containers/0/readinessProbe/httpGet/path\",\"value\":\"${BROKEN_PATH}\"}]" >/dev/null ||
-  fail "Could not patch the web Deployment."
+  -p "[{\"op\":\"test\",\"path\":\"/spec/template/spec/containers/0/readinessProbe/httpGet/path\",\"value\":\"/\"},{\"op\":\"replace\",\"path\":\"/spec/template/spec/containers/0/readinessProbe/httpGet/path\",\"value\":\"${BROKEN_PATH}\"}]" >/dev/null ||
+  fail "Could not patch the web Deployment (did its probe change?)."
 
 # Returns 0 only on positive evidence that the break works: wget ran in the
 # client and the ClusterIP refused the connection (the wording seen on the real
@@ -182,11 +184,16 @@ app_ok_probe_404() {
   grep -qE 'server returned error: HTTP/1\.[01] 404' <<<"$o"
 }
 
+# Returns 0 if the Deployment's probe path is exactly the injected one.
+path_is_broken() {
+  [[ "$(kubectl -n "$NS" get deployment web -o jsonpath='{.spec.template.spec.containers[0].readinessProbe.httpGet.path}' 2>/dev/null || true)" == "$BROKEN_PATH" ]]
+}
+
 # 4. Only mark the scenario active once the broken pod runs, alone and not
 # Ready, nginx itself works and answers 404 to the probe, the name resolves on
 # every CoreDNS pod, and the ClusterIP refuses.
 deadline=$((SECONDS + TIMEOUT))
-until broken_pod_settled && app_ok_probe_404 && service_resolves_everywhere "$NS" web "$cluster_ip" && client_refused; do
+until broken_pod_settled && app_ok_probe_404 && service_resolves_everywhere "$NS" web "$cluster_ip" && client_refused && path_is_broken; do
   ((SECONDS < deadline)) || fail "The probe was changed, but the break could not be confirmed (the only web pod must be Running and not Ready, serve nginx directly and answer ${BROKEN_PATH} with 404, web must resolve to ${cluster_ip}, and ${cluster_ip} must refuse the client)."
   sleep 3
 done

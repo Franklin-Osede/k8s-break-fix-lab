@@ -126,8 +126,9 @@ diagnose() {
 
 fix() {
   step F01 "Fix the probe path"
-  run "kubectl -n $NS patch deployment web --type json -p '[{\"op\":\"replace\",\"path\":\"/spec/template/spec/containers/0/readinessProbe/httpGet/path\",\"value\":\"/\"}]'"
+  run "kubectl -n $NS patch deployment web --type json -p '[{\"op\":\"test\",\"path\":\"/spec/template/spec/containers/0/readinessProbe/httpGet/path\",\"value\":\"/healthz\"},{\"op\":\"replace\",\"path\":\"/spec/template/spec/containers/0/readinessProbe/httpGet/path\",\"value\":\"/\"}]'"
   expect_ok "Deployment patched"
+  if fix_failed; then return 0; fi
   check "the probe path is /" probe_path_is /
 
   step F02 "The new pod becomes Ready"

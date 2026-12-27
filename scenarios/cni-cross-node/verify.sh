@@ -57,11 +57,15 @@ fi
 OTHER="$(other_worker_node "$NODE")"
 [[ -n "$OTHER" ]] || { printf 'ERROR: no other Ready worker node to test against.\n' >&2; exit 2; }
 
-# Always remove this run's test pods (and only those), whatever happens.
-cleanup() {
-  kubectl delete pod -n "$NS" -l "k8s-break-fix-lab/probe=${PROBE_ID}" --ignore-not-found --wait=false >/dev/null 2>&1 || true
+# Test pods left by an earlier check whose cleanup failed or was interrupted.
+delete_recorded_probes || {
+  printf 'ERROR: cannot delete the test pods of an earlier check (recorded in %s).\n' "$PROBE_FILE" >&2
+  exit 2
 }
-trap cleanup EXIT
+# Always remove this run's test pods (and only those), whatever happens. If that
+# fails, their id stays recorded and the next verify deletes them.
+trap 'delete_recorded_probes || true' EXIT
+record_probe "$PROBE_ID" || { printf 'ERROR: cannot record the test pods.\n' >&2; exit 2; }
 
 # Each test pod serves "ok" on port 8080 and has wget to call the other one.
 test_pod() {
@@ -105,9 +109,12 @@ fi
 ip_a="$(kubectl get pod "$POD_A" -n "$NS" -o jsonpath='{.status.podIP}')"
 ip_b="$(kubectl get pod "$POD_B" -n "$NS" -o jsonpath='{.status.podIP}')"
 
-# Returns 0 if pod $1 gets "ok" from IP $2.
+# Returns 0 if pod $1 gets exactly "ok" from IP $2 and wget exits 0 (a partial
+# answer followed by an error is a failure).
 reaches() {
-  [[ "$(kubectl exec "$1" -n "$NS" -- wget -qO- -T 3 "http://${2}:8080/" 2>/dev/null)" == "ok" ]]
+  local o
+  o="$(kubectl exec "$1" -n "$NS" -- wget -qO- -T 3 "http://${2}:8080/" 2>/dev/null)" || return 1
+  [[ "$o" == ok ]]
 }
 
 # Stage 2: traffic. It gets its own TIMEOUT, so a slow image pull does not eat it.
@@ -127,6 +134,11 @@ while true; do
   if [[ "$a_to_b" == ok && "$b_to_a" == ok ]]; then
     passes=$((passes + 1))
     if ((passes >= need)); then
+      # Not recovered until our own test pods are gone too.
+      delete_recorded_probes || {
+        printf 'ERROR: %s, but the test pods could not be deleted; run it again.\n' "traffic works" >&2
+        exit 2
+      }
       printf 'RECOVERED: pods on %s and %s reach each other in both directions.\n' "$NODE" "$OTHER"
       state_mark_recovered "$SCENARIO" "$NODE"
       exit 0

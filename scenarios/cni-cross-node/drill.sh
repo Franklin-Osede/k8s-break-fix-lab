@@ -37,11 +37,20 @@ flannel_all_running() {
   o="$(out_or_fail kubectl -n kube-flannel get pods -o jsonpath='{range .items[*]}{.status.phase}{"\n"}{end}')" || return 1
   [[ -n "$o" ]] && ! grep -vqx Running <<<"$o"
 }
-rule1_is_injected() {
+# Prints "<port> <mark>" recorded by inject.sh on the node. Its whole format is
+# checked, because F01 puts both values in a command line.
+injected_rule() {
   local o
+  o="$(out_or_fail lab_on_node "$NODE" "sudo -n cat /var/lib/k8s-break-fix/cni-cross-node/record")" || return 1
+  [[ "$o" =~ ^[0-9]+\ node-hardening-[0-9A-Z-]+$ ]] || return 1
+  printf '%s' "$o"
+}
+rule1_is_injected() {
+  local o rec
+  rec="$(injected_rule)" || return 1
   o="$(out_or_fail lab_on_node "$NODE" "sudo -n iptables -L INPUT -n --line-numbers")" || return 1
   o="$(awk '$1 == 1' <<<"$o")"
-  [[ "$o " == *"dpt:${VXLAN_PORT} "* ]]
+  [[ "$o " == *"dpt:${VXLAN_PORT} "* && "$o" == *"${rec#* }"* ]]
 }
 rule1_pkts() {
   local o
@@ -62,7 +71,7 @@ no_record_on_node() {
   local o
   # The whole test runs under sudo: if sudo fails, nothing is printed and the
   # check fails, instead of falling into the "absent" branch.
-  o="$(out_or_fail lab_on_node "$NODE" "sudo -n sh -c 'if [ -e /var/lib/k8s-break-fix/cni-cross-node/port ]; then echo present; else echo absent; fi'")" || return 1
+  o="$(out_or_fail lab_on_node "$NODE" "sudo -n sh -c 'if [ -e /var/lib/k8s-break-fix/cni-cross-node/record ] || [ -e /var/lib/k8s-break-fix/cni-cross-node/port ]; then echo present; else echo absent; fi'")" || return 1
   [[ "$o" == absent ]]
 }
 namespace_gone() {
@@ -143,11 +152,20 @@ diagnose() {
 
 fix() {
   step F01 "Delete the rule"
+  # The video deletes it by number (sudo iptables -D INPUT 1). Here it is
+  # deleted by its exact content, so a rule inserted meanwhile is never hit.
+  local rec
+  if ! rec="$(injected_rule)"; then
+    fail "the injection record on ${NODE} is valid"
+    return 0
+  fi
   check "rule 1 is still the injected rule" rule1_is_injected
-  run --on "$NODE" "sudo iptables -D INPUT 1"
+  if fix_failed; then return 0; fi
+  run --on "$NODE" "sudo iptables -D INPUT -p udp --dport ${rec%% *} -m comment --comment ${rec#* } -j DROP"
   expect_ok "rule deleted"
+  if fix_failed; then return 0; fi
   run --on "$NODE" "sudo iptables -vnL INPUT --line-numbers | head -4"
-  expect_no_out "dpt:${VXLAN_PORT}" "no rule for UDP ${VXLAN_PORT} left"
+  expect_no_out "${rec#* }" "the injected rule is gone"
   run --on "$NODE" --retry 3 "curl -s -m 3 http://${WEB_IP} | grep title"
   expect_out "Welcome to nginx" "${NODE} reaches the web pod once the rule is gone (this proves the rule was the cause)"
 

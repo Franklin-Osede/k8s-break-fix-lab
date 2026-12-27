@@ -158,9 +158,15 @@ pod_ok() {
 times_out() { # <host>
   grep -qx 'wget: download timed out' <<<"$(kubectl -n "$NS" exec client -- wget -qO- -T 3 "http://$1/" 2>&1 || true)"
 }
+# Returns 0 if the DaemonSet still has exactly our affinity and mark, and its
+# spec has not changed since the patch.
+still_injected() {
+  read_daemonset 2>/dev/null && [[ "$DS_OWNER" == "$owner_id" && "$DS_GEN" == "$(owner_generation "$owner_id")" ]] &&
+    same_json "$DS_AFF" "$(injected_affinity "$NODE")"
+}
 deadline=$((SECONDS + TIMEOUT))
-until pod_ok && service_resolves_everywhere "$NS" web "$cluster_ip" && times_out "$cluster_ip" && times_out web; do
-  ((SECONDS < deadline)) || fail "Could not confirm the break (the web pod must answer directly, web.${NS}.svc.cluster.local resolve to ${cluster_ip}, and both ${cluster_ip} and web time out)."
+until pod_ok && service_resolves_everywhere "$NS" web "$cluster_ip" && times_out "$cluster_ip" && times_out web && still_injected; do
+  ((SECONDS < deadline)) || fail "Could not confirm the break (the web pod must answer directly, web.${NS}.svc.cluster.local resolve to ${cluster_ip}, both ${cluster_ip} and web time out, and the injected affinity still be in place)."
   sleep 3
 done
 

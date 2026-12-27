@@ -22,23 +22,15 @@ source "${SCRIPT_DIR}/../../scripts/lib.sh"
 require_lab_switch
 require_lab_context
 
-# A failed lookup is an error, never "no namespace, nothing to restore".
-ns_info="$(kubectl get namespace "$NS" --ignore-not-found -o jsonpath='{.metadata.name} {.metadata.labels.k8s-break-fix-lab/scenario}')" ||
-  die "Cannot read namespace ${NS} (is the API server reachable?); state not changed."
-owner="${ns_info#* }"
-[[ -n "$ns_info" ]] || owner=""
-if [[ "$owner" != "$SCENARIO" ]]; then
-  if [[ -n "$ns_info" ]]; then
-    log "Namespace ${NS} exists but was not created by ${SCENARIO} (label: '${owner:-none}'); left untouched."
-  else
-    log "Nothing to restore: namespace ${NS} does not exist."
-  fi
+read_scenario_namespace "$NS" "$SCENARIO"
+if [[ "$NS_STATE" != ours ]]; then
+  [[ "$NS_STATE" == foreign ]] || log "Nothing to restore: namespace ${NS} does not exist."
   state_mark_recovered "$SCENARIO" "$NODE"
   exit 0
 fi
 
 # An interrupted inject can leave the namespace without its whole workload.
-if delete_incomplete_workload "$NS" "$TIMEOUT"; then
+if delete_incomplete_workload "$NS" "$NS_UID" "$TIMEOUT"; then
   state_mark_recovered "$SCENARIO" "$NODE"
   exit 0
 fi
@@ -57,10 +49,11 @@ else
   log "Service selector is not the injected one (${current:-missing}); left untouched."
 fi
 
-# verify.sh decides the exit code and marks the state as recovered.
+# verify.sh decides the exit code. The state is marked as recovered below, only
+# once the cleanup has finished too.
 log "Checking the Service:"
 rc=0
-"${SCRIPT_DIR}/verify.sh" "$NODE" || rc=$?
+verify_without_marking "${SCRIPT_DIR}/verify.sh" "$NODE" || rc=$?
 
 # If verification failed, keep the namespace: the next reset must be able to
 # check again, instead of finding nothing and calling it recovered.
@@ -70,6 +63,6 @@ if ((rc != 0)); then
 fi
 
 # Remove the workload, so the next injection starts clean.
-delete_scenario_namespace "$NS" "$TIMEOUT"
-
-exit "$rc"
+delete_scenario_namespace "$NS" "$NS_UID" "$TIMEOUT"
+state_mark_recovered "$SCENARIO" "$NODE"
+exit 0

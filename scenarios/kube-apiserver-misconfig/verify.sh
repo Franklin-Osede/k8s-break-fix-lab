@@ -36,7 +36,9 @@ require_lab_context
 lab_lock
 
 api_healthy() {
-  [[ "$(kubectl get --raw='/readyz' --request-timeout=5s 2>/dev/null)" == "ok" ]] &&
+  local o
+  # Exit 0 AND "ok": an answer followed by an error is not healthy.
+  o="$(kubectl get --raw='/readyz' --request-timeout=5s 2>/dev/null)" && [[ "$o" == ok ]] &&
     kubectl get nodes --request-timeout=5s >/dev/null 2>&1
 }
 

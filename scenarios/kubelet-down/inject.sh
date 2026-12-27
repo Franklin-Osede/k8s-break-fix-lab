@@ -43,7 +43,9 @@ deadline=$((SECONDS + TIMEOUT))
 while ((SECONDS < deadline)); do
   sleep "$INTERVAL"
   ready="$(node_ready_status "$NODE" 2>/dev/null || true)"
-  if [[ -n "$ready" && "$ready" != "True" ]]; then
+  # NotReady alone could have another cause: kubelet must (still) be stopped.
+  if [[ -n "$ready" && "$ready" != "True" ]] &&
+    [[ "$(lab_ssh "$NODE" 'systemctl is-active kubelet || true' 2>/dev/null || true)" == inactive ]]; then
     state_write "$SCENARIO" "$NODE" active
     log "Injection complete on ${NODE} (Ready: ${ready})."
     exit 0
@@ -51,4 +53,4 @@ while ((SECONDS < deadline)); do
 done
 
 state_write "$SCENARIO" "$NODE" failed
-die "The kubelet was stopped on ${NODE}, but the node stayed Ready for ${TIMEOUT}s. Run ./reset.sh ${NODE} to restore."
+die "The kubelet was stopped on ${NODE}, but the break could not be confirmed within ${TIMEOUT}s (node NotReady and kubelet inactive). Run ./reset.sh ${NODE} to restore."

@@ -65,37 +65,20 @@ else
   log "Injected affinity removed from the kube-proxy DaemonSet."
 fi
 
-# 2. The namespace. A failed lookup is an error, never "nothing to restore".
-ns_info="$(kubectl get namespace "$NS" --ignore-not-found -o jsonpath='{.metadata.name} {.metadata.labels.k8s-break-fix-lab/scenario}')" ||
-  die "Cannot read namespace ${NS} (is the API server reachable?); state not changed."
-owner="${ns_info#* }"
-[[ -n "$ns_info" ]] || owner=""
-
-delete_namespace() {
-  kubectl delete namespace "$NS" --wait=false >/dev/null
-  kubectl wait --for=delete "namespace/${NS}" --timeout="${TIMEOUT}s" >/dev/null 2>&1 ||
-    die "Namespace ${NS} was not deleted within ${TIMEOUT}s."
-  log "Namespace ${NS} deleted."
-}
-
-if [[ "$owner" == "$SCENARIO" ]]; then
-  workload="$(kubectl -n "$NS" get deployment/web service/web pod/client --ignore-not-found -o name)" ||
-    die "Cannot read the workload in ${NS} (is the API server reachable?); state not changed."
-  if (($(grep -c . <<<"$workload") == 3)); then
-    log "Checking the app:"
-    rc=0
-    "${DIR}/verify.sh" "$NODE" || rc=$?
-    if ((rc != 0)); then
-      log "Verification failed; namespace ${NS} kept so the next reset can check again."
-      exit "$rc"
-    fi
-    delete_namespace
-    exit 0
+# 2. The namespace. verify.sh does not mark the state: it is marked at the end,
+# only once the cleanup has finished too.
+read_scenario_namespace "$NS" "$SCENARIO"
+if [[ "$NS_STATE" == ours ]] && ! delete_incomplete_workload "$NS" "$NS_UID" "$TIMEOUT"; then
+  log "Checking the app:"
+  rc=0
+  verify_without_marking "${DIR}/verify.sh" "$NODE" || rc=$?
+  if ((rc != 0)); then
+    log "Verification failed; namespace ${NS} kept so the next reset can check again."
+    exit "$rc"
   fi
-  log "The workload in ${NS} is incomplete (interrupted injection); deleting the namespace this scenario created."
-  delete_namespace
-elif [[ -n "$ns_info" ]]; then
-  log "Namespace ${NS} exists but was not created by ${SCENARIO} (label: '${owner:-none}'); left untouched."
+  delete_scenario_namespace "$NS" "$NS_UID" "$TIMEOUT"
+  state_mark_recovered "$SCENARIO" "$NODE"
+  exit 0
 fi
 
 # 3. No workload to verify: kube-proxy must be back on NODE.

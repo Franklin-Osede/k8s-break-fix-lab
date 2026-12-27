@@ -9,6 +9,8 @@
 # MOCK_SSH_CUT_FILE=<file>: if the file exists, the NEXT executed remote script
 # runs only its first N lines (N read from the file, which is then removed) and
 # ssh exits 255, as if the connection dropped right after line N.
+# service-stopped       marker: a remote command stopped a service (is-active then
+#                       says inactive, unless MOCK_SERVICE_RESTARTED=1)
 # service-started       marker: a remote command asked to start a service
 # MOCK_KUBELET=<state>  what "systemctl is-active kubelet" prints (default active)
 # MOCK_CONTAINERD=<state>, MOCK_CRI=<cri-ok|cri-down>  Lab 3 verify's node check
@@ -105,7 +107,13 @@ case "$cmd" in
   *"sudo -n systemctl start "*)
     # Labs 1 and 3 reset: a marker, so a case can see that a service was started.
     touch "$MOCK_STATE/service-started"
+    rm -f "$MOCK_STATE/service-stopped"
     ;;
-  *"systemctl is-active"*) echo "${MOCK_KUBELET:-active}" ;;
+  *"sudo -n systemctl stop "*) touch "$MOCK_STATE/service-stopped" ;;
+  "sudo -n iptables "*) shift $(($# - 1)); exec iptables ${cmd#sudo -n iptables } ;;
+  "sudo iptables -D "*) exec iptables ${cmd#sudo iptables } ;;
+  *"systemctl is-active"*)
+    if [[ -e "$MOCK_STATE/service-stopped" && -z "${MOCK_SERVICE_RESTARTED:-}" ]]; then echo inactive; exit 0; fi
+    echo "${MOCK_KUBELET:-active}" ;;
   *) exit 0 ;;
 esac

@@ -13,11 +13,16 @@
 #
 # Usage: scripts/selftest-local.sh [--no-sync] <scenario> [scenario...]
 # Env:   VM          (default controlplane)
+#        LAB_VMS     VMs whose clock must match this machine's
+#                    (default "controlplane node01 node02")
+#        MAX_SKEW    largest difference allowed, in seconds (default 5)
 #        REPORT_DIR  (default ~/dev/personal/lab-reports)
 # Exit:  0 all passed | 1 a scenario did not pass | 2 could not run
 set -euo pipefail
 
 VM="${VM:-controlplane}"
+LAB_VMS="${LAB_VMS:-controlplane node01 node02}"
+MAX_SKEW="${MAX_SKEW:-5}"
 REPORT_DIR="${REPORT_DIR:-$HOME/dev/personal/lab-reports}"
 
 die() {
@@ -41,7 +46,19 @@ cd "$(git rev-parse --show-toplevel 2>/dev/null)" || die "Not inside the k8s-bre
 for s in "$@"; do
   [[ -d "scenarios/$s" ]] || die "Scenario not found: '${s}'."
 done
+[[ "$MAX_SKEW" =~ ^[0-9]+$ ]] || die "MAX_SKEW must be a whole number of seconds."
 mkdir -p "$REPORT_DIR"
+
+# The VMs' clocks can fall behind (seen on 2026-12-27: 76 minutes, not corrected
+# by NTP). Several labs read journals and events by time, and a run ID carries
+# the VM's time, so stop before testing anything.
+for vm in $LAB_VMS; do
+  vm_time="$(multipass exec "$vm" -- date +%s </dev/null)" && [[ "$vm_time" =~ ^[0-9]+$ ]] ||
+    die "Cannot read the clock of ${vm}; nothing was tested."
+  skew=$(($(date +%s) - vm_time))
+  ((${skew#-} <= MAX_SKEW)) ||
+    die "The clock of ${vm} is ${skew}s behind this machine's (more than ${MAX_SKEW}s); nothing was tested. Set all of them: for n in ${LAB_VMS}; do multipass exec \$n -- sudo date -u -s \"@\$(date +%s)\"; done"
+done
 
 if ((do_sync == 1)); then
   scripts/sync.sh "$VM" || die "Sync failed; nothing was tested."

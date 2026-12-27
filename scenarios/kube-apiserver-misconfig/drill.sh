@@ -80,6 +80,7 @@ fix() {
   expect_ok "manifest edited"
   run "sudo grep -n etcd-server ${MANIFEST}"
   expect_out "^[0-9]+: +- --etcd-servers=" "the flag is --etcd-servers again"
+  if fix_failed; then return 0; fi
 
   step F02 "The API server comes back"
   check_within 180 "the API server is ready" api_ready

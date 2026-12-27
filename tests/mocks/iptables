@@ -1,14 +1,34 @@
 #!/usr/bin/env bash
-# Fake iptables for Lab 5's node-side scripts (MOCK_SSH_EXEC=1). The one rule the
-# scenario uses is the file $MOCK_STATE/iptables-rule.
-# MOCK_IPTABLES_FAIL=1  every call fails like a permission or lock error (exit 4)
+# Fake iptables for Lab 5 (chain INPUT only). $MOCK_STATE/iptables-rule holds one
+# rule per line, first rule first; the file is absent while there are none.
+# MOCK_IPTABLES_FAIL=1  every call fails with exit MOCK_IPTABLES_RC (default 4)
 if [[ "${MOCK_IPTABLES_FAIL:-}" == 1 ]]; then
   echo "iptables v1.8.10 (nf_tables): Could not fetch rule set generation id: Permission denied (you must be root)" >&2
-  exit 4
+  exit "${MOCK_IPTABLES_RC:-4}"
 fi
-rule="$MOCK_STATE/iptables-rule"
-case " $* " in
-  *" -C "*) [[ -e "$rule" ]] || { echo "iptables: Bad rule (does a matching rule exist in that chain?)." >&2; exit 1; } ;;
-  *" -I "*) touch "$rule" ;;
-  *" -D "*) rm "$rule" ;;
+rules="$MOCK_STATE/iptables-rule"
+[[ "$1" == -w ]] && shift 2
+op="$1"; shift
+[[ "${1:-}" == INPUT ]] && shift
+case "$op" in
+  -S)
+    echo "-P INPUT ACCEPT"
+    [[ ! -e "$rules" ]] || sed 's/^/-A INPUT /' "$rules"
+    ;;
+  -L) # -L INPUT -n --line-numbers
+    printf 'Chain INPUT (policy ACCEPT)\nnum  target     prot opt source               destination\n'
+    [[ ! -e "$rules" ]] || awk '{n=NR; p=""; c=""; for (i=1;i<=NF;i++) {if ($i=="--dport") p=$(i+1); if ($i=="--comment") c=$(i+1)} print n "    DROP       udp  --  0.0.0.0/0            0.0.0.0/0            udp dpt:" p " /* " c " */"}' "$rules"
+    ;;
+  -C) grep -qxF -- "$*" "$rules" 2>/dev/null || { echo "iptables: Bad rule (does a matching rule exist in that chain?)." >&2; exit 1; } ;;
+  -I)
+    shift # rule number
+    { echo "$*"; cat "$rules" 2>/dev/null; } >"$rules.tmp"
+    mv "$rules.tmp" "$rules"
+    ;;
+  -D)
+    n="$(grep -nxF -- "$*" "$rules" 2>/dev/null | head -n 1 | cut -d: -f1)"
+    [[ -n "$n" ]] || { echo "iptables: Bad rule (does a matching rule exist in that chain?)." >&2; exit 1; }
+    sed -i "${n}d" "$rules"
+    [[ -s "$rules" ]] || rm -f "$rules"
+    ;;
 esac

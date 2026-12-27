@@ -104,6 +104,11 @@ check_within() {
   pass "$desc"
 }
 
+# For the fix phase: once the repair itself failed (e.g. its patch was rejected
+# because somebody changed the object), stop. Restarting or waiting for things
+# after that proves nothing and could act on somebody else's change.
+fix_failed() { ((DRILL_FAILS > 0)); }
+
 # Values shared between phases (each phase is a separate process).
 save_var() {
   [[ "$1" =~ ^[A-Z_][A-Z0-9_]*$ ]] || die "save_var: bad name $1"

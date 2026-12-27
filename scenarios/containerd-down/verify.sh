@@ -35,11 +35,14 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/lib.sh"
 require_lab_context
 lab_lock
 
-# Always remove this run's test pod (and only that one), whatever happens.
-cleanup() {
-  kubectl delete pod -n default -l "k8s-break-fix-lab/probe=${PROBE_ID}" --ignore-not-found --wait=false >/dev/null 2>&1 || true
+# Test pods left by an earlier check whose cleanup failed or was interrupted.
+delete_recorded_probes || {
+  printf 'ERROR: cannot delete the test pods of an earlier check (recorded in %s).\n' "$PROBE_FILE" >&2
+  exit 2
 }
-trap cleanup EXIT
+# Always remove this run's test pod (and only that one), whatever happens. If
+# that fails, its id stays recorded and the next verify deletes it.
+trap 'delete_recorded_probes || true' EXIT
 
 deadline=$((SECONDS + TIMEOUT))
 ((ONCE == 1)) && deadline=$SECONDS
@@ -75,6 +78,7 @@ image="$(lab_ssh "$NODE" "sudo -n crictl images | awk '/pause/ {print \$1\":\"\$
 remaining=$((deadline - SECONDS))
 ((remaining > 10)) || remaining=10
 
+record_probe "$PROBE_ID" || { printf 'ERROR: cannot record the test pod.\n' >&2; exit 2; }
 if ! kubectl create -f - >/dev/null <<YAML
 apiVersion: v1
 kind: Pod
@@ -99,6 +103,11 @@ then
 fi
 
 if kubectl wait pod "$TEST_POD" -n default --for=condition=Ready --timeout="${remaining}s" >/dev/null 2>&1; then
+  # Not recovered until our own test pods are gone too.
+  delete_recorded_probes || {
+    printf 'ERROR: %s, but the test pods could not be deleted; run it again.\n' "the node works" >&2
+    exit 2
+  }
   printf 'RECOVERED: node %s is Ready and a new pod started on it.\n' "$NODE"
   state_mark_recovered "$SCENARIO" "$NODE"
   exit 0

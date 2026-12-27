@@ -112,8 +112,9 @@ diagnose() {
 
 fix() {
   step F01 "Fix the selector"
-  run "kubectl -n $NS patch svc web -p '{\"spec\":{\"selector\":{\"app\":\"web\"}}}'"
+  run "kubectl -n $NS patch svc web --type json -p '[{\"op\":\"test\",\"path\":\"/spec/selector\",\"value\":{\"app\":\"webapp\"}},{\"op\":\"replace\",\"path\":\"/spec/selector\",\"value\":{\"app\":\"web\"}}]'"
   expect_ok "Service patched"
+  if fix_failed; then return 0; fi
   run "kubectl -n $NS get svc web -o wide"
   check "the Service selects app=web" selector_is '{"app":"web"}'
 

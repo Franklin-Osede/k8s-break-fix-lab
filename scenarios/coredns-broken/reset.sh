@@ -4,7 +4,9 @@
 #   - CoreDNS: restores the original Corefile ONLY if the live one is still
 #     exactly the injected one (same checksum), then restarts CoreDNS. If it was
 #     already fixed by hand back to the original, only the records are removed.
-#     If it was changed in some other way, it is left untouched with a warning.
+#     If the injected typo is gone but something else changed, that change is
+#     kept. If the typo is still there with other changes, the Corefile is left
+#     untouched with a warning.
 #   - Workload: if this scenario created the namespace, runs verify.sh, then
 #     (only if it passed) deletes the namespace and waits for that.
 # Exit code: that of verify.sh when the namespace existed; otherwise 0, or 1 if
@@ -60,6 +62,13 @@ if [[ -f "$ORIG" && -f "$SHA" ]]; then
     kubectl -n kube-system rollout status deployment/coredns --timeout=15s >/dev/null 2>&1 || restart_coredns
     rm -f "$ORIG" "${DIR}/Corefile.injected" "$SHA" "$LIVE"
     log "The CoreDNS Corefile is already back to the original (fixed by hand, or an interrupted run)."
+  elif ! grep -q 'kubernets ' "$LIVE"; then
+    # Neither the injected nor the original Corefile, and the injected typo is
+    # gone: somebody fixed it and changed something else. That change is not
+    # ours to undo. The injection is over once CoreDNS runs with it.
+    kubectl -n kube-system rollout status deployment/coredns --timeout=15s >/dev/null 2>&1 || restart_coredns
+    rm -f "$ORIG" "${DIR}/Corefile.injected" "$SHA" "$LIVE"
+    log "The injected typo is gone from the CoreDNS Corefile; it has other changes, left as they are."
   else
     unexpected=1
     rm -f "$LIVE"
@@ -70,15 +79,8 @@ else
 fi
 
 # --- Workload ----------------------------------------------------------------
-# A failed lookup is an error, never "no namespace, all clean".
-ns_info="$(kubectl get namespace "$NS" --ignore-not-found -o jsonpath='{.metadata.name} {.metadata.labels.k8s-break-fix-lab/scenario}')" ||
-  die "Cannot read namespace ${NS} (is the API server reachable?); state not changed."
-owner="${ns_info#* }"
-[[ -n "$ns_info" ]] || owner=""
-if [[ "$owner" != "$SCENARIO" ]]; then
-  if [[ -n "$ns_info" ]]; then
-    log "Namespace ${NS} exists but was not created by ${SCENARIO} (label: '${owner:-none}'); left untouched."
-  fi
+read_scenario_namespace "$NS" "$SCENARIO"
+if [[ "$NS_STATE" != ours ]]; then
   if ((unexpected == 1)); then
     exit 1
   fi
@@ -87,7 +89,7 @@ if [[ "$owner" != "$SCENARIO" ]]; then
 fi
 
 # An interrupted inject can leave the namespace without its whole workload.
-if delete_incomplete_workload "$NS" "$TIMEOUT"; then
+if delete_incomplete_workload "$NS" "$NS_UID" "$TIMEOUT"; then
   ((unexpected == 0)) || exit 1
   state_mark_recovered "$SCENARIO" "$NODE"
   exit 0
@@ -95,7 +97,7 @@ fi
 
 log "Checking name resolution:"
 rc=0
-"${SCRIPT_DIR}/verify.sh" "$NODE" || rc=$?
+verify_without_marking "${SCRIPT_DIR}/verify.sh" "$NODE" || rc=$?
 
 # If verification failed, keep the namespace: the next reset must be able to
 # check again, instead of finding nothing and calling it recovered.
@@ -104,6 +106,8 @@ if ((rc != 0)); then
   exit "$rc"
 fi
 
-delete_scenario_namespace "$NS" "$TIMEOUT"
-
-exit "$rc"
+delete_scenario_namespace "$NS" "$NS_UID" "$TIMEOUT"
+# Only now, with the cleanup finished too.
+((unexpected == 0)) || exit 1
+state_mark_recovered "$SCENARIO" "$NODE"
+exit 0

@@ -14,6 +14,8 @@ FQDN="web.${NS}.svc.cluster.local"
 
 # shellcheck source=SCRIPTDIR/../../scripts/test/drill-lib.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/test/drill-lib.sh"
+# shellcheck source=SCRIPTDIR/lib-coredns.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-coredns.sh"
 
 # --- silent checks ------------------------------------------------------------
 # Every check returns 1 when kubectl fails (see out_or_fail).
@@ -119,13 +121,22 @@ fix() {
   # Build the patch in files, so the transcript shows a short command.
   fixed="${RUN_DIR}/Corefile.fixed"
   patch="${RUN_DIR}/coredns-fix.json"
-  # Straight to a file, byte for byte: $(...) would drop the final newline and
-  # the "fixed" Corefile would no longer match the original.
-  kubectl -n kube-system get configmap coredns -o jsonpath='{.data.Corefile}' >"${fixed}.raw"
-  sed 's/kubernets cluster\.local /kubernetes cluster.local /' "${fixed}.raw" >"$fixed"
-  printf '{"data":%s}' "$(kubectl create configmap coredns -n kube-system --from-file=Corefile="$fixed" --dry-run=client -o jsonpath='{.data}')" >"$patch"
-  run "kubectl -n kube-system patch configmap coredns --type merge --patch-file ${patch}"
+  # read_corefile keeps it byte for byte ($(...) would drop the final newline).
+  # The patch tests the resourceVersion of that read, so a change somebody made
+  # in between is never overwritten: the API rejects the patch instead.
+  if ! read_corefile "${fixed}.live"; then
+    fail "the CoreDNS ConfigMap can be read"
+    return 0
+  fi
+  sed 's/kubernets cluster\.local /kubernetes cluster.local /' "${fixed}.live" >"$fixed"
+  if cmp -s "${fixed}.live" "$fixed"; then
+    fail "the injected typo is still in the Corefile"
+    return 0
+  fi
+  corefile_patch "$fixed" "$CF_RV" >"$patch"
+  run "kubectl -n kube-system patch configmap coredns --type json --patch-file ${patch}"
   expect_ok "ConfigMap patched"
+  if fix_failed; then return 0; fi
   check "the Corefile says kubernetes again" corefile_has_original_zone
 
   step F02 "Restart CoreDNS"

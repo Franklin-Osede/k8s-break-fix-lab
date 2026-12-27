@@ -79,13 +79,20 @@ fi
 # crash-loops within seconds, but the node keeps reporting Ready for ~40s.
 # (Marking it active on the first kubelet restart left a window where the
 # node still looked healthy.)
+config_is_injected() {
+  lab_ssh "$NODE" 'sudo -n bash -s' <<'CHECK'
+[[ "$(sha256sum /var/lib/kubelet/config.yaml | awk '{print $1}')" == "$(cat /var/lib/k8s-break-fix/kubelet-misconfig/injected.sha256)" ]]
+CHECK
+}
 log "Config changed on ${NODE}; waiting up to ${TIMEOUT}s for the node to become NotReady."
 deadline=$((SECONDS + TIMEOUT))
 while ((SECONDS < deadline)); do
   sleep "$INTERVAL"
   kubelet_state="$(lab_ssh "$NODE" 'systemctl is-active kubelet' 2>/dev/null || true)"
   ready="$(node_ready_status "$NODE" 2>/dev/null || true)"
-  if [[ -n "$ready" && "$ready" != "True" ]]; then
+  # NotReady alone could have another cause: the config must (still) be the
+  # injected one.
+  if [[ -n "$ready" && "$ready" != "True" ]] && config_is_injected; then
     state_write "$SCENARIO" "$NODE" active
     log "Injection complete on ${NODE} (kubelet: ${kubelet_state:-unknown}, Ready: ${ready:-unknown})."
     exit 0
@@ -93,4 +100,4 @@ while ((SECONDS < deadline)); do
 done
 
 state_write "$SCENARIO" "$NODE" failed
-die "Config changed on ${NODE}, but the node stayed Ready for ${TIMEOUT}s. Run ./reset.sh ${NODE} to restore."
+die "Config changed on ${NODE}, but the break could not be confirmed within ${TIMEOUT}s (node NotReady with the injected config). Run ./reset.sh ${NODE} to restore."

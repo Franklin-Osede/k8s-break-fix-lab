@@ -120,6 +120,7 @@ fix() {
   expect_ok "config edited"
   run --on "$NODE" "sudo grep -n clientCAFile ${CONFIG}"
   expect_out "clientCAFile: ${BROKEN_PATH%x}$" "the config points to the real CA file"
+  if fix_failed; then return 0; fi
 
   step F02 "Restart the kubelet"
   run --on "$NODE" "sudo systemctl restart kubelet"

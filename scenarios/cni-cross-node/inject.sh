@@ -128,33 +128,33 @@ log "Baseline OK: client on ${NODE} reaches web (${WEB_IP}) on ${OTHER}."
 # 3. The break, on the target node only, as root:
 #    drop inbound packets on the UDP port that Flannel uses for its VXLAN
 #    overlay. The port is read from the flannel.1 device (8472 by default,
-#    but configurable). The rule carries the neutral comment "node-hardening",
-#    so reset.sh can remove exactly this rule and nothing else. The port is
-#    stored BEFORE the rule is added, so an interrupted run is still resettable.
-#    A record left by a run that was fixed by hand (rule gone) is cleared.
-#    iptables -C exits 1 when there is no such rule; any other error means "could
-#    not look", never "no rule".
-# Remote exit codes: 0 ok | 3 flannel.1 or its port not found | 4 rule already active
+#    but configurable). The rule carries a neutral comment, "node-hardening-"
+#    plus an id unique to this injection: that is what proves it is ours, so
+#    reset.sh removes exactly this rule. Port and comment are recorded BEFORE
+#    the rule is added, so an interrupted run is still resettable. A record
+#    left by a run that was fixed by hand (rule gone) is cleared.
+#    Whether an old rule exists is read from the whole chain; a listing that
+#    fails means "could not look", never "no rule".
+# Remote exit codes: 0 ok | 3 flannel.1 or its port not found | 4 rule or older record present
 #                    5 the firewall could not be read.
 rc=0
-port="$(
+record="$(
   lab_ssh "$NODE" 'sudo -n bash -s' <<'REMOTE'
 
 set -euo pipefail
 DIR=/var/lib/k8s-break-fix/cni-cross-node
-COMMENT=node-hardening
-
-rm -f "$DIR/port.tmp"
-if [[ -f "$DIR/port" ]]; then
-  old="$(cat "$DIR/port")"
-  [[ "$old" =~ ^[0-9]+$ ]] || { echo "the record $DIR/port is not a port" >&2; exit 5; }
-  c=0
-  iptables -w 5 -C INPUT -p udp --dport "$old" -m comment --comment "$COMMENT" -j DROP 2>/dev/null || c=$?
-  case "$c" in
-    0) echo "the rule from a previous injection is still active" >&2; exit 4 ;;
-    1) rm -f "$DIR/port" ;;
-    *) echo "iptables -C failed (exit $c)" >&2; exit 5 ;;
-  esac
+rm -f "$DIR/record.tmp"
+[[ ! -e "$DIR/port" ]] || { echo "record of an older version of this lab: $DIR/port" >&2; exit 4; }
+if [[ -f "$DIR/record" ]]; then
+  read -r _ old <"$DIR/record" || true
+  [[ "$old" =~ ^node-hardening-[0-9A-Z-]+$ ]] || { echo "the record $DIR/record is malformed" >&2; exit 5; }
+  rules="$(iptables -w 5 -S INPUT)" || exit 5
+  grep -q '^-P INPUT ' <<<"$rules" || { echo "unexpected iptables output" >&2; exit 5; }
+  if grep -qE -- "--comment \"?${old}\"?( |\$)" <<<"$rules"; then
+    echo "the rule from a previous injection is still active" >&2
+    exit 4
+  fi
+  rm -f "$DIR/record"
 fi
 
 port="$(ip -d link show flannel.1 2>/dev/null | grep -o 'dstport [0-9]*' | awk '{print $2}')"
@@ -162,20 +162,31 @@ port="$(ip -d link show flannel.1 2>/dev/null | grep -o 'dstport [0-9]*' | awk '
 
 mkdir -p "$DIR"
 chmod 700 "$DIR"
-echo "$port" >"$DIR/port.tmp"
-mv -f "$DIR/port.tmp" "$DIR/port"
-iptables -w 5 -I INPUT 1 -p udp --dport "$port" -m comment --comment "$COMMENT" -j DROP
-echo "$port"
+mark="node-hardening-$(date -u +%Y%m%dT%H%M%SZ)-$$-${RANDOM}"
+echo "$port $mark" >"$DIR/record.tmp"
+mv -f "$DIR/record.tmp" "$DIR/record"
+iptables -w 5 -I INPUT 1 -p udp --dport "$port" -m comment --comment "$mark" -j DROP
+echo "$port $mark"
 REMOTE
 )" || rc=$?
 
 ((rc == 0)) || fail "Injection failed on ${NODE} (exit ${rc})."
+port="${record%% *}"
+mark="${record#* }"
+
+# Returns 0 if the firewall of NODE was read and has the rule with our mark.
+rule_present() {
+  local o
+  o="$(lab_ssh "$NODE" 'sudo -n iptables -w 5 -S INPUT' 2>/dev/null)" || return 1
+  grep -qF -- "$mark" <<<"$o"
+}
 
 # 4. Only mark the scenario active on evidence of this break: wget ran in the
-#    client and its request to the web pod timed out (dropped, not refused).
+#    client, its request to the web pod timed out (dropped, not refused), and
+#    our rule is in the firewall.
 deadline=$((SECONDS + TIMEOUT))
-until client_error_is "$NS" "$WEB_IP" "wget: download timed out"; do
-  ((SECONDS < deadline)) || fail "The rule was added on ${NODE}, but the break could not be confirmed (the client's request to ${WEB_IP} must time out)."
+until client_error_is "$NS" "$WEB_IP" "wget: download timed out" && rule_present; do
+  ((SECONDS < deadline)) || fail "The rule was added on ${NODE}, but the break could not be confirmed (the client's request to ${WEB_IP} must time out and the rule must be there)."
   sleep 3
 done
 

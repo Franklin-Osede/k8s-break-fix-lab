@@ -22,54 +22,38 @@ source "${SCRIPT_DIR}/../../scripts/lib.sh"
 require_lab_switch
 require_lab_context
 
-# A failed lookup is an error, never "no namespace, nothing to restore".
-ns_info="$(kubectl get namespace "$NS" --ignore-not-found -o jsonpath='{.metadata.name} {.metadata.labels.k8s-break-fix-lab/scenario}')" ||
-  die "Cannot read namespace ${NS} (is the API server reachable?); state not changed."
-owner="${ns_info#* }"
-[[ -n "$ns_info" ]] || owner=""
-if [[ "$owner" != "$SCENARIO" ]]; then
-  if [[ -n "$ns_info" ]]; then
-    log "Namespace ${NS} exists but was not created by ${SCENARIO} (label: '${owner:-none}'); left untouched."
-  else
-    log "Nothing to restore: namespace ${NS} does not exist."
-  fi
+read_scenario_namespace "$NS" "$SCENARIO"
+if [[ "$NS_STATE" != ours ]]; then
+  [[ "$NS_STATE" == foreign ]] || log "Nothing to restore: namespace ${NS} does not exist."
   state_mark_recovered "$SCENARIO" "$NODE"
   exit 0
 fi
 
-# An interrupted inject can leave this scenario's namespace without (all of)
-# its workload. Then there is nothing to restore or verify: delete the
-# namespace, which this scenario created, so the next inject can start.
-# A failed lookup is an error, never "missing".
-workload="$(kubectl -n "$NS" get deployment/web service/web pod/client --ignore-not-found -o name)" ||
-  die "Cannot read the workload in ${NS} (is the API server reachable?); state not changed."
-if (($(grep -c . <<<"$workload") < 3)); then
-  log "The workload in ${NS} is incomplete (interrupted injection); deleting the namespace this scenario created."
-  kubectl delete namespace "$NS" --wait=false >/dev/null
-  kubectl wait --for=delete "namespace/${NS}" --timeout="${TIMEOUT}s" >/dev/null 2>&1 ||
-    die "Namespace ${NS} was not deleted within ${TIMEOUT}s."
-  log "Namespace ${NS} deleted."
+# An interrupted inject can leave the namespace without its whole workload.
+if delete_incomplete_workload "$NS" "$NS_UID" "$TIMEOUT"; then
   state_mark_recovered "$SCENARIO" "$NODE"
   exit 0
 fi
 
-# Undo the break only if the probe path is still exactly what inject.sh set.
+# Undo the break only if the probe path is still exactly what inject.sh set. The
+# patch tests it again, so a change made meanwhile is never overwritten.
 # A failed lookup is an error, never "already fixed".
 current="$(kubectl -n "$NS" get deployment web -o jsonpath='{.spec.template.spec.containers[0].readinessProbe.httpGet.path}')" ||
   die "Cannot read the web Deployment (is the API server reachable?); state not changed."
 if [[ "$current" == "$BROKEN_PATH" ]]; then
   kubectl -n "$NS" patch deployment web --type json \
-    -p '[{"op":"replace","path":"/spec/template/spec/containers/0/readinessProbe/httpGet/path","value":"/"}]' >/dev/null ||
-    die "Could not restore the readiness probe path."
+    -p "[{\"op\":\"test\",\"path\":\"/spec/template/spec/containers/0/readinessProbe/httpGet/path\",\"value\":\"${BROKEN_PATH}\"},{\"op\":\"replace\",\"path\":\"/spec/template/spec/containers/0/readinessProbe/httpGet/path\",\"value\":\"/\"}]" >/dev/null ||
+    die "Could not restore the readiness probe path (did it change since it was read?)."
   log "Readiness probe path restored to /."
 else
   log "Readiness probe path is not the injected one (${current:-missing}); left untouched."
 fi
 
-# verify.sh decides the exit code and marks the state as recovered.
+# verify.sh decides the exit code. The state is marked as recovered below, only
+# once the cleanup has finished too.
 log "Checking the app:"
 rc=0
-"${SCRIPT_DIR}/verify.sh" "$NODE" || rc=$?
+verify_without_marking "${SCRIPT_DIR}/verify.sh" "$NODE" || rc=$?
 
 # If verification failed, keep the namespace: the next reset must be able to
 # check again, instead of finding nothing and calling it recovered.
@@ -79,9 +63,6 @@ if ((rc != 0)); then
 fi
 
 # Remove the workload, so the next injection starts clean.
-kubectl delete namespace "$NS" --wait=false >/dev/null
-kubectl wait --for=delete "namespace/${NS}" --timeout="${TIMEOUT}s" >/dev/null 2>&1 ||
-  die "Namespace ${NS} was not deleted within ${TIMEOUT}s."
-log "Namespace ${NS} deleted."
-
-exit "$rc"
+delete_scenario_namespace "$NS" "$NS_UID" "$TIMEOUT"
+state_mark_recovered "$SCENARIO" "$NODE"
+exit 0

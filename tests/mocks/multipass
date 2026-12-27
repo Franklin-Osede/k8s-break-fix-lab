@@ -3,11 +3,13 @@
 # supported. A self-test run is simulated per scenario with MOCK_SELFTEST, e.g.
 #   MOCK_SELFTEST="kubelet-down:pass cni-cross-node:fail service-no-endpoints:noreport"
 # Every simulated run is logged to $MOCK_STATE/selftest-calls.
+# MOCK_CLOCK_BEHIND=<s>  the VMs' clocks are that many seconds behind
 set -euo pipefail
 [[ "${1:-}" == exec ]] || { echo "fake multipass: only exec" >&2; exit 1; }
 shift 3   # exec <vm> --
 if [[ "$1" == cat ]]; then exec cat "$2"; fi
 if [[ "$1" == true ]]; then exit 0; fi
+if [[ "$1" == date ]]; then echo $(($(date +%s) - ${MOCK_CLOCK_BEHIND:-0})); exit 0; fi
 cmd="${*: -1}"
 scenario="$(sed -n 's/.*selftest\.sh \([a-z0-9-]*\).*/\1/p' <<<"$cmd")"
 [[ -n "$scenario" ]] || { echo "fake multipass: unsupported command: $cmd" >&2; exit 1; }

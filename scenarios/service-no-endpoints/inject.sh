@@ -117,11 +117,20 @@ until client_gets_page "$NS" web && service_resolves_everywhere "$NS" web "$clus
 done
 log "Baseline OK: client on ${NODE} reaches http://web (pod on ${OTHER})."
 
-# 3. The break: point the Service selector at a label no pod has.
-#    A merge patch replaces the value of the "app" key.
-kubectl -n "$NS" patch service web --type merge \
-  -p "{\"spec\":{\"selector\":${BROKEN_SELECTOR}}}" >/dev/null ||
-  fail "Could not patch the web Service."
+# 3. The break: point the Service selector at a label no pod has. Read and
+#    patch are tied together (resourceVersion and the original selector), so a
+#    change made in between makes the API reject the patch.
+svc="$(kubectl -n "$NS" get service web -o jsonpath='{.metadata.resourceVersion}|{.spec.selector}')" ||
+  fail "Could not read the web Service."
+[[ "${svc#*|}" == '{"app":"web"}' ]] || fail "The web Service selector is not the original one (${svc#*|})."
+kubectl -n "$NS" patch service web --type json \
+  -p "[{\"op\":\"test\",\"path\":\"/metadata/resourceVersion\",\"value\":\"${svc%%|*}\"},{\"op\":\"test\",\"path\":\"/spec/selector\",\"value\":{\"app\":\"web\"}},{\"op\":\"replace\",\"path\":\"/spec/selector\",\"value\":${BROKEN_SELECTOR}}]" >/dev/null ||
+  fail "Could not patch the web Service (did it change since it was read?)."
+
+# Returns 0 if the selector is exactly the injected one.
+selector_is_broken() {
+  [[ "$(kubectl -n "$NS" get service web -o jsonpath='{.spec.selector}' 2>/dev/null || true)" == "$BROKEN_SELECTOR" ]]
+}
 
 # Returns 0 if the EndpointSlices of web were read and none has a ready endpoint.
 no_ready_endpoints() {
@@ -136,8 +145,9 @@ no_ready_endpoints() {
 #    ClusterIP itself refuses the client. An API error is never evidence.
 deadline=$((SECONDS + TIMEOUT))
 until no_ready_endpoints && client_gets_page "$NS" "$web_ip" &&
-  client_error_is "$NS" web "wget: can't connect to remote host (${cluster_ip}): Connection refused"; do
-  ((SECONDS < deadline)) || fail "The Service was changed, but the break could not be confirmed (no ready endpoint, the web pod answering directly, and ${cluster_ip} refusing the client)."
+  client_error_is "$NS" web "wget: can't connect to remote host (${cluster_ip}): Connection refused" &&
+  selector_is_broken; do
+  ((SECONDS < deadline)) || fail "The Service was changed, but the break could not be confirmed (selector ${BROKEN_SELECTOR}, no ready endpoint, the web pod answering directly, and ${cluster_ip} refusing the client)."
   sleep 3
 done
 

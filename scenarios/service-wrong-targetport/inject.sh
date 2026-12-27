@@ -119,10 +119,20 @@ until client_gets_page "$NS" web && service_resolves_everywhere "$NS" web "$clus
 done
 log "Baseline OK: client on ${NODE} reaches http://web (pod on ${OTHER})."
 
-# 3. The break: send the Service's traffic to a port nothing listens on.
+# 3. The break: send the Service's traffic to a port nothing listens on. Read
+#    and patch are tied together (resourceVersion and the original targetPort),
+#    so a change made in between makes the API reject the patch.
+svc="$(kubectl -n "$NS" get service web -o jsonpath='{.metadata.resourceVersion}|{.spec.ports[0].targetPort}')" ||
+  fail "Could not read the web Service."
+[[ "${svc#*|}" == 80 ]] || fail "The web Service targetPort is not the original one (${svc#*|})."
 kubectl -n "$NS" patch service web --type json \
-  -p "[{\"op\":\"replace\",\"path\":\"/spec/ports/0/targetPort\",\"value\":${BROKEN_PORT}}]" >/dev/null ||
-  fail "Could not patch the web Service."
+  -p "[{\"op\":\"test\",\"path\":\"/metadata/resourceVersion\",\"value\":\"${svc%%|*}\"},{\"op\":\"test\",\"path\":\"/spec/ports/0/targetPort\",\"value\":80},{\"op\":\"replace\",\"path\":\"/spec/ports/0/targetPort\",\"value\":${BROKEN_PORT}}]" >/dev/null ||
+  fail "Could not patch the web Service (did it change since it was read?)."
+
+# Returns 0 if the targetPort is exactly the injected one.
+target_is_broken() {
+  [[ "$(kubectl -n "$NS" get service web -o jsonpath='{.spec.ports[0].targetPort}' 2>/dev/null || true)" == "$BROKEN_PORT" ]]
+}
 
 # Returns 0 if web has a ready endpoint and its EndpointSlice sends traffic to
 # the broken port.
@@ -138,8 +148,9 @@ endpoints_on_broken_port() {
 #    the ClusterIP itself refusing the client. An API error is never evidence.
 deadline=$((SECONDS + TIMEOUT))
 until endpoints_on_broken_port && client_gets_page "$NS" "$web_ip" &&
-  client_error_is "$NS" web "wget: can't connect to remote host (${cluster_ip}): Connection refused"; do
-  ((SECONDS < deadline)) || fail "The Service was changed, but the break could not be confirmed (ready endpoints on port ${BROKEN_PORT}, the web pod answering on port 80, and ${cluster_ip} refusing the client)."
+  client_error_is "$NS" web "wget: can't connect to remote host (${cluster_ip}): Connection refused" &&
+  target_is_broken; do
+  ((SECONDS < deadline)) || fail "The Service was changed, but the break could not be confirmed (targetPort ${BROKEN_PORT}, ready endpoints on port ${BROKEN_PORT}, the web pod answering on port 80, and ${cluster_ip} refusing the client)."
   sleep 3
 done
 

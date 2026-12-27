@@ -192,10 +192,14 @@ done
 log "CoreDNS is crashing on the broken Corefile and kube-dns has no ready endpoints."
 
 # 4. Only mark the scenario active on evidence that only the name fails: wget
-#    ran in the client and could not resolve "web", while the ClusterIP answers.
+#    ran in the client and could not resolve "web", while the ClusterIP answers,
+#    and the Corefile is still exactly the injected one.
+corefile_is_broken() {
+  read_corefile "$LIVE" 2>/dev/null && [[ "$(file_sha "$LIVE")" == "$(cat "$SHA")" ]]
+}
 deadline=$((SECONDS + TIMEOUT))
-until client_error_is "$NS" web "wget: bad address 'web'" && client_gets_page "$NS" "$cluster_ip"; do
-  ((SECONDS < deadline)) || fail "CoreDNS was broken, but the break could not be confirmed (web must not resolve from the client, and ${cluster_ip} must answer)."
+until client_error_is "$NS" web "wget: bad address 'web'" && client_gets_page "$NS" "$cluster_ip" && corefile_is_broken; do
+  ((SECONDS < deadline)) || fail "CoreDNS was broken, but the break could not be confirmed (web must not resolve from the client, ${cluster_ip} must answer, and the Corefile must still be the injected one)."
   sleep 3
 done
 

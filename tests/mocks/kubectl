@@ -4,11 +4,20 @@
 State lives in $MOCK_STATE:
   Corefile        the CoreDNS Corefile (data.Corefile of configmap kube-system/coredns)
   ns              exists = namespace break-fix-app exists; content = its scenario label
+  ns-uid, ns-mark its UID (default uid-ns-1) and its annotation k8s-break-fix-lab/injection
 Environment switches:
   API=down              every call fails like an unreachable API server
   API_NS=down           only namespace lookups fail
   DNS_ALWAYS_BROKEN=1   name resolution fails even with a correct Corefile
   KILL_AFTER_PATCH=1    the caller is killed right after a ConfigMap patch
+  MOCK_NS_REPLACED=1    right before a deletion somebody replaces the namespace by one
+                        with the same name and labels but another UID
+  MOCK_NS_DELETE_FAIL=1 deleting the namespace fails
+  MOCK_POD_DELETE_FAIL=1 deleting pods fails
+  MOCK_PARTIAL_OK=1     the Lab 5 test pods print ok, then kubectl exec exits 1
+  MOCK_READYZ_FAIL=1    /readyz prints ok, but kubectl exits 1
+  MOCK_DEPLOY_CONCURRENT=1  the probe path becomes /index.html right before every patch
+  MOCK_SVC_DRIFT=1      the selector of Service web becomes app=other after every patch
   NS_CHECK=fail         only the plain "get namespace break-fix-app" check fails
   COREDNS_NEVER_CRASHES=1  names fail, but no CoreDNS pod ever restarts
   MOCK_CLUSTER_UID=x    the kube-system namespace UID (cluster identity)
@@ -66,7 +75,10 @@ import json, os, re, signal, sys
 S = os.environ["MOCK_STATE"]
 CF, NS = os.path.join(S, "Corefile"), os.path.join(S, "ns")
 a = sys.argv[1:]
-j = " ".join(a)
+if "--patch-file" in a:
+    i = a.index("--patch-file")
+    a[i:i + 2] = ["-p", open(a[i + 1]).read()]
+j = " ".join(a).replace(" svc web", " service web")
 
 
 def out(text="", rc=0):
@@ -92,7 +104,7 @@ if os.path.exists(APISRV) and "- --etcd-server=" in open(APISRV).read():
 if os.environ.get("API") == "down":
     refused()
 if "--raw=/readyz" in j:
-    out("ok")
+    out("ok", 1 if os.environ.get("MOCK_READYZ_FAIL") else 0)
 if os.environ.get("API_NS") == "down" and "namespace" in j and "break-fix-app" in j and "create configmap" not in j:
     refused()
 
@@ -109,6 +121,9 @@ ns_exists = os.path.exists(NS)
 if os.environ.get("NS_CHECK") == "fail" and a[:3] == ["get", "namespace", "break-fix-app"] and len(a) == 3:
     refused()
 owner = open(NS).read() if ns_exists else ""
+NSU, NSM = os.path.join(S, "ns-uid"), os.path.join(S, "ns-mark")
+ns_uid = open(NSU).read() if os.path.exists(NSU) else "uid-ns-1"
+ns_mark = open(NSM).read() if os.path.exists(NSM) else ""
 dns_ok = ((not os.path.exists(CF) or "kubernets " not in open(CF).read())
           and not os.environ.get("DNS_ALWAYS_BROKEN"))
 SVC = os.path.join(S, "svc-target")   # targetPort of Service web (default 80)
@@ -145,6 +160,8 @@ if a[:2] == ["get", "node"] and "Ready" in j:
     # kubelet config under the mock root points to a missing CA file.
     if "MOCK_NODE_READY" in os.environ:
         out(os.environ["MOCK_NODE_READY"])
+    if os.path.exists(os.path.join(S, "service-stopped")):
+        out("Unknown")
     kcfg = os.path.join(S, "root/var/lib/kubelet/config.yaml")
     out("False" if os.path.exists(kcfg) and re.search(r"clientCAFile: \S+x\n", open(kcfg).read()) else "True")
 if a[:2] == ["get", "node"]:
@@ -171,16 +188,27 @@ if a[:2] == ["create", "-f"]:
             sys.exit(1)
         m = re.search(r"k8s-break-fix-lab/scenario: (\S+)", doc)
         open(NS, "w").write(m.group(1) if m else "")
+        m = re.search(r'k8s-break-fix-lab/injection: "([^"]+)"', doc)
+        open(NSM, "w").write(m.group(1) if m else "")
+        open(NSU, "w").write("uid-ns-%d" % os.getpid())
         out("namespace/break-fix-app created\n")
     out("")
 if "get namespace" in j:
     if not ns_exists:
         out("", 0 if "--ignore-not-found" in j else 1)
+    if "{.metadata.uid}|{.metadata.labels" in j:
+        out("%s|%s|%s" % (ns_uid, owner, ns_mark))
+    if "{.metadata.uid}|{.metadata.deletionTimestamp}" in j:
+        out(ns_uid + "|")
+    if "{.metadata.uid}" in j:
+        out(ns_uid)
     if "{.metadata.name}" in j:
         out("break-fix-app " + owner)
     if "jsonpath" in j:
         out(owner)
     out("namespace/break-fix-app\n")
+if a[:2] == ["delete", "pod"] and os.environ.get("MOCK_POD_DELETE_FAIL"):
+    refused()
 if a[:2] == ["delete", "pod"]:
     if "-l" in a:
         sel = a[a.index("-l") + 1]
@@ -193,7 +221,17 @@ if a[:2] == ["delete", "pod"]:
             if not name.startswith("-") and os.path.exists(os.path.join(PODS, name)):
                 os.remove(os.path.join(PODS, name))
     out("")
-if "delete namespace" in j:
+if "delete namespace" in j or (a[:2] == ["delete", "--raw"] and a[2].endswith("/namespaces/break-fix-app")):
+    if os.environ.get("MOCK_NS_DELETE_FAIL"):
+        refused()
+    if os.environ.get("MOCK_NS_REPLACED"):
+        ns_uid = "uid-of-somebody-else"
+        open(NSU, "w").write(ns_uid)
+    if a[1] == "--raw":
+        want = json.load(sys.stdin)["preconditions"]["uid"]
+        if want != ns_uid:
+            sys.stderr.write('Error from server (Conflict): Precondition failed: UID in precondition: %s, UID in object meta: %s\n' % (want, ns_uid))
+            sys.exit(1)
     if ns_exists:
         os.remove(NS)
     if os.path.exists(NOWL):
@@ -215,8 +253,10 @@ if os.path.exists(NOWL) and ("deployment web" in j or "deployment/web" in j or "
 
 # workload
 # Lab 5 verify probe pods
+if "break-fix-net" in j and "exec" in j and "wget" in j and vxlan_dropped:
+    sys.exit(1)
 if "break-fix-net" in j and "exec" in j:
-    out("ok")
+    out("ok", 1 if os.environ.get("MOCK_PARTIAL_OK") and "wget" in j else 0)
 if "break-fix-net" in j and "podIP" in j:
     out("10.244.9.9")
 if "get pod client" in j:
@@ -351,7 +391,7 @@ if "patch service web" in j and "--type json" in j:
         open(SEL, "w").write(selector)
         open(SVC, "w").write(target)
     ops = json.loads(a[a.index("-p") + 1])
-    now = {"/spec/selector": {"app": selector}, "/spec/ports/0/targetPort": target}
+    now = {"/metadata/resourceVersion": "1", "/spec/selector": {"app": selector}, "/spec/ports/0/targetPort": target}
     for op in ops:
         want = op["value"] if isinstance(op["value"], dict) else str(op["value"])
         if op["op"] == "test" and now[op["path"]] != want:
@@ -362,20 +402,22 @@ if "patch service web" in j and "--type json" in j:
             open(SEL, "w").write(op["value"]["app"])
         elif op["op"] == "replace":
             open(SVC, "w").write(str(op["value"]))
+    if os.environ.get("MOCK_SVC_DRIFT"):
+        open(SEL, "w").write("other")
     out("service/web patched\n")
-if "patch service web" in j and "--type merge" in j:
+if "patch service web" in j:  # merge or strategic
     if os.environ.get("MOCK_SVC_CONCURRENT"):
         open(SEL, "w").write("other")
     open(SEL, "w").write(json.loads(a[a.index("-p") + 1])["spec"]["selector"]["app"])
     out("service/web patched\n")
 if "get service web" in j and ".spec.selector" in j:
-    out('{"app":"%s"}' % selector)
+    out(("1|" if "resourceVersion" in j else "") + '{"app":"%s"}' % selector)
 if "get service/web" in j and "go-template" in j:
     out("app=%s\n" % selector)
 if "get deployment/web" in j and "go-template" in j:
     out("app=web\n")
 if "get service web" in j and "targetPort" in j:
-    out(target)
+    out(("1|" if "resourceVersion" in j else "") + target)
 # DaemonSet kube-proxy (Lab 10)
 if os.environ.get("API_DS") == "down" and "daemonset kube-proxy" in j:
     refused()
@@ -448,8 +490,15 @@ if "get service web" in j and "clusterIP" in j:
 if os.environ.get("API_DEPLOY") == "down" and "deployment web" in j:
     refused()
 if "patch deployment web" in j and "--type json" in j:
-    patch = json.loads(a[a.index("-p") + 1])
-    open(PROBE, "w").write(str(patch[0]["value"]))
+    if os.environ.get("MOCK_DEPLOY_CONCURRENT"):
+        probe_path = "/index.html"
+        open(PROBE, "w").write(probe_path)
+    for op in json.loads(a[a.index("-p") + 1]):
+        if op["op"] == "test" and op["value"] != probe_path:
+            sys.stderr.write("The request is invalid: the server rejected our request due to an error in our request (test operation failed)\n")
+            sys.exit(1)
+        if op["op"] == "replace":
+            open(PROBE, "w").write(str(op["value"]))
     out("deployment.apps/web patched\n")
 if "get deployment web" in j and "readinessProbe.httpGet.path" in j:
     out(probe_path)

@@ -1,4 +1,4 @@
-# Shared by inject.sh and reset.sh of coredns-broken.
+# Shared by inject.sh, reset.sh and drill.sh of coredns-broken.
 # shellcheck shell=bash
 
 # ONE read of the CoreDNS ConfigMap: the Corefile goes to file $1, byte for
@@ -16,15 +16,19 @@ read_corefile() {
 
 file_sha() { sha256sum <"$1" | awk '{print $1}'; }
 
-# Replaces the Corefile with file $1, only if the ConfigMap is still at
-# resourceVersion $2: a change made since it was read makes the API reject the
-# patch instead of being overwritten.
-write_corefile() {
-  local patch
-  patch="$(python3 -c 'import json, sys
+# Prints a JSON Patch that replaces the Corefile with file $1, only if the
+# ConfigMap is still at resourceVersion $2: a change made since it was read
+# makes the API reject the patch instead of being overwritten.
+corefile_patch() {
+  python3 -c 'import json, sys
 print(json.dumps([
     {"op": "test", "path": "/metadata/resourceVersion", "value": sys.argv[2]},
     {"op": "replace", "path": "/data/Corefile", "value": open(sys.argv[1], newline="").read()},
-]))' "$1" "$2")" || return 1
+]))' "$1" "$2"
+}
+
+write_corefile() {
+  local patch
+  patch="$(corefile_patch "$1" "$2")" || return 1
   kubectl -n kube-system patch configmap coredns --type json -p "$patch" >/dev/null
 }

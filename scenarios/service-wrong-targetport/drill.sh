@@ -114,8 +114,9 @@ diagnose() {
 
 fix() {
   step F01 "Fix the targetPort"
-  run "kubectl -n $NS patch svc web --type json -p '[{\"op\":\"replace\",\"path\":\"/spec/ports/0/targetPort\",\"value\":80}]'"
+  run "kubectl -n $NS patch svc web --type json -p '[{\"op\":\"test\",\"path\":\"/spec/ports/0/targetPort\",\"value\":8080},{\"op\":\"replace\",\"path\":\"/spec/ports/0/targetPort\",\"value\":80}]'"
   expect_ok "Service patched"
+  if fix_failed; then return 0; fi
   run "kubectl -n $NS describe svc web | grep -E 'Port|Endpoints'"
   check "the Service targetPort is 80" target_port_is 80
 

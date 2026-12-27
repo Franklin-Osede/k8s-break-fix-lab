@@ -157,12 +157,23 @@ require_control_plane_node() {
     die "Refusing to target '${node}': it is not the control-plane node."
 }
 
-# Creates the scenario's namespace, labelled as owned by the scenario, in one
-# exclusive operation: `kubectl create` fails if the namespace already exists
-# (or the API does not answer), so an existing namespace is never adopted and
-# a reset can never delete something the lab did not create.
+# --- The shared namespace of the client/web scenarios -------------------------
+# Ownership needs more than a name and a label. Each injection writes a unique
+# mark to NS_MARK_FILE and then creates the namespace with that mark as an
+# annotation, in one exclusive operation: `kubectl create` fails if the
+# namespace already exists (or the API does not answer), so an existing one is
+# never adopted. A reset only acts on a namespace that carries the recorded
+# mark, and deletes it by UID, so one that took its name meanwhile is safe.
+NS_MARK_FILE="${STATE_DIR}/namespace-mark"
+
+# A unique id for something this lab creates. Letters, digits and "-" only.
+new_mark() { printf '%s-%s-%s' "$(date -u +%Y%m%dT%H%M%SZ)" "$$" "$RANDOM"; }
+
 create_owned_namespace() {
-  local ns="$1" scenario="$2"
+  local ns="$1" scenario="$2" mark
+  mark="$(new_mark)"
+  mkdir -p "$STATE_DIR" || return 1
+  printf '%s\n' "$mark" >"${NS_MARK_FILE}.tmp" && mv -f "${NS_MARK_FILE}.tmp" "$NS_MARK_FILE" || return 1
   kubectl create -f - >/dev/null <<YAML
 apiVersion: v1
 kind: Namespace
@@ -171,6 +182,8 @@ metadata:
   labels:
     app.kubernetes.io/part-of: k8s-break-fix-lab
     k8s-break-fix-lab/scenario: ${scenario}
+  annotations:
+    k8s-break-fix-lab/injection: "${mark}"
 YAML
 }
 
@@ -228,12 +241,55 @@ client_error_is() { # <ns> <host> <line>
   ((rc != 0)) && grep -qxF -- "$3" <<<"$o"
 }
 
-# Deletes the shared namespace of the client/web scenarios and waits for it.
-# Call it only after checking that the scenario created it (its label).
-delete_scenario_namespace() { # <ns> <timeout in seconds>
-  kubectl delete namespace "$1" --wait=false >/dev/null || die "Could not delete namespace $1."
-  kubectl wait --for=delete "namespace/$1" --timeout="$2s" >/dev/null 2>&1 ||
-    die "Namespace $1 was not deleted within $2s."
+# ONE read of namespace <ns>. Sets NS_STATE to "absent", "ours" (it has this
+# scenario's label and the mark of this lab's last injection) or "foreign"
+# (another label; logged), and NS_UID. A failed lookup is an error, never
+# "absent". This scenario's label without the recorded mark is an error too:
+# ownership cannot be proven, so nothing is touched.
+read_scenario_namespace() { # <ns> <scenario>
+  local info label mark
+  NS_STATE=absent NS_UID=""
+  info="$(kubectl get namespace "$1" --ignore-not-found \
+    -o jsonpath='{.metadata.uid}|{.metadata.labels.k8s-break-fix-lab/scenario}|{.metadata.annotations.k8s-break-fix-lab/injection}')" ||
+    die "Cannot read namespace $1 (is the API server reachable?); state not changed."
+  if [[ -z "$info" ]]; then
+    rm -f "$NS_MARK_FILE"
+    return 0
+  fi
+  IFS='|' read -r NS_UID label mark <<<"$info"
+  [[ -n "$NS_UID" ]] || die "Namespace $1 was read without a UID; state not changed."
+  if [[ "$label" != "$2" ]]; then
+    NS_STATE=foreign
+    log "Namespace $1 exists but was not created by $2 (label: '${label:-none}'); left untouched."
+    return 0
+  fi
+  [[ -n "$mark" && "$mark" == "$(cat "$NS_MARK_FILE" 2>/dev/null)" ]] ||
+    die "Namespace $1 has the label of $2 but not the mark this lab recorded (${NS_MARK_FILE}); left untouched. If it is not somebody else's, delete it yourself: kubectl delete namespace $1"
+  # shellcheck disable=SC2034  # used by the reset.sh scripts
+  NS_STATE=ours
+}
+
+# Deletes the namespace <ns> whose UID is <uid> and waits until it is gone. The
+# UID is a precondition checked by the API server: a namespace with the same
+# name but another UID is never deleted.
+delete_scenario_namespace() { # <ns> <uid> <timeout in seconds>
+  local now deadline ok=1
+  [[ "$2" =~ ^[A-Za-z0-9-]+$ ]] || die "No valid UID for namespace $1; nothing deleted."
+  kubectl delete --raw "/api/v1/namespaces/$1" -f - >/dev/null <<JSON || ok=0
+{"kind":"DeleteOptions","apiVersion":"v1","preconditions":{"uid":"$2"}}
+JSON
+  if ((ok == 0)); then
+    # Fine only if it is already gone, or ours and already being deleted.
+    now="$(kubectl get namespace "$1" --ignore-not-found -o jsonpath='{.metadata.uid}|{.metadata.deletionTimestamp}')" &&
+      [[ -z "$now" || "$now" == "$2|"?* ]] ||
+      die "Could not delete namespace $1 (uid $2); did somebody replace it? Nothing deleted."
+  fi
+  deadline=$((SECONDS + $3))
+  until now="$(kubectl get namespace "$1" --ignore-not-found -o jsonpath='{.metadata.uid}' 2>/dev/null)" && [[ "$now" != "$2" ]]; do
+    ((SECONDS < deadline)) || die "Namespace $1 was not deleted within $3s."
+    sleep 1
+  done
+  rm -f "$NS_MARK_FILE"
   log "Namespace $1 deleted."
 }
 
@@ -241,14 +297,41 @@ delete_scenario_namespace() { # <ns> <timeout in seconds>
 # workload. Then there is nothing to restore or verify, and the namespace would
 # block every later inject. Returns 0 after deleting such a namespace, 1 if the
 # workload is complete. A failed lookup is an error, never "missing".
-# Call it only after checking that the scenario created the namespace.
-delete_incomplete_workload() { # <ns> <timeout in seconds>
+# Call it only when read_scenario_namespace said "ours".
+delete_incomplete_workload() { # <ns> <uid> <timeout in seconds>
   local workload
   workload="$(kubectl -n "$1" get deployment/web service/web pod/client --ignore-not-found -o name)" ||
     die "Cannot read the workload in $1 (is the API server reachable?); state not changed."
   (($(grep -c . <<<"$workload") < 3)) || return 1
   log "The workload in $1 is incomplete (interrupted injection); deleting the namespace this scenario created."
-  delete_scenario_namespace "$1" "$2"
+  delete_scenario_namespace "$1" "$2" "$3"
+}
+
+# --- Test pods of verify.sh (Labs 3 and 5) -------------------------------------
+# Each run labels its pods with a unique id. The id is recorded BEFORE the pods
+# are created and forgotten only once their deletion succeeded, so pods left by
+# a failed cleanup or an interrupted verify are deleted by the next one.
+PROBE_FILE="${STATE_DIR}/verify-pods"
+
+record_probe() { # <id>
+  mkdir -p "$STATE_DIR" && printf '%s\n' "$1" >>"$PROBE_FILE"
+}
+
+# Deletes the pods of every recorded id (and only those). Returns 1 if any
+# deletion failed; its id stays recorded.
+delete_recorded_probes() {
+  local id left=""
+  [[ -f "$PROBE_FILE" ]] || return 0
+  while IFS= read -r id; do
+    [[ "$id" =~ ^[0-9]+-[0-9]+-[0-9]+$ ]] || continue
+    kubectl delete pod -n default -l "k8s-break-fix-lab/probe=${id}" --ignore-not-found --wait=false >/dev/null 2>&1 </dev/null ||
+      left+="${id}"$'\n'
+  done <"$PROBE_FILE"
+  if [[ -n "$left" ]]; then
+    printf '%s' "$left" >"${PROBE_FILE}.tmp" && mv -f "${PROBE_FILE}.tmp" "$PROBE_FILE"
+    return 1
+  fi
+  rm -f "$PROBE_FILE"
 }
 
 # Prints the node's Ready condition status: True, False or Unknown.
@@ -334,9 +417,17 @@ state_is_pending() { # <scenario> <node>
 # must hold the lab lock since BEFORE it looked at the cluster (every verify.sh
 # takes it): otherwise a slow verify of an old injection could mark a new one
 # of the same scenario as recovered.
+# While a reset runs verify.sh with verify_without_marking, this does nothing:
+# the reset marks the state itself, once its cleanup has finished too.
 state_mark_recovered() {
   local scenario="$1" node="$2"
+  [[ "${K8S_BREAK_FIX_DEFER_RECOVERED:-}" != 1 ]] || return 0
   if [[ "$(state_get scenario)" == "$scenario" && "$(state_get node)" == "$node" ]]; then
     state_write "$scenario" "$node" recovered
   fi
+}
+
+# Runs a verify.sh for a reset that still has something to clean up afterwards.
+verify_without_marking() { # <verify.sh> [args...]
+  K8S_BREAK_FIX_DEFER_RECOVERED=1 "$@"
 }

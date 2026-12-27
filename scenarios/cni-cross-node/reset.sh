@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Restores the healthy state for the cni-cross-node scenario.
 # Safe to run repeatedly. It removes only the exact firewall rule that
-# inject.sh added (recorded port + its comment), deletes the namespace only if
+# inject.sh added (recorded port + its unique comment), deletes the namespace only if
 # this scenario created it (label check) and waits for that, then runs verify.sh.
 # Exit code: that of verify.sh (0 healthy, 1 not healthy, 2 error).
 # Usage: K8S_BREAK_FIX_LAB=1 ./reset.sh [node]   (default node: node01)
@@ -20,59 +20,49 @@ require_lab_switch
 require_lab_context
 require_worker_node "$NODE"
 
-# Remote exit codes: 0 rule(s) removed | 10 nothing recorded | 11 recorded, but already gone
-#                    13 the firewall or the record could not be read: record kept.
-# iptables -C exits 1 when there is no such rule. Any other error (e.g. 4, no
-# permission or a locked table) means "could not look": the record must stay,
-# or the rule could never be found again.
+# The record is "<port> <mark>"; the mark is the rule's comment, unique to each
+# injection, so an identical rule somebody else added is never touched. Whether
+# the rule exists is read from the whole chain: a listing that fails, or does
+# not look like a chain, means "could not look", and the record stays (without
+# it the rule could never be found again).
+# Remote exit codes: 0 rule removed | 10 nothing recorded | 11 recorded, but already gone
+#                    13 the firewall or the record could not be read: record kept
+#                    14 record of an older version of this lab: kept.
 rc=0
 lab_ssh "$NODE" 'sudo -n bash -s' <<'REMOTE' || rc=$?
 set -euo pipefail
 DIR=/var/lib/k8s-break-fix/cni-cross-node
-COMMENT=node-hardening
 
-rm -f "$DIR/port.tmp"
-[[ -f "$DIR/port" ]] || exit 10
-port="$(cat "$DIR/port")"
-[[ "$port" =~ ^[0-9]+$ ]] || { echo "the record $DIR/port is not a port" >&2; exit 13; }
+rm -f "$DIR/record.tmp"
+[[ ! -e "$DIR/port" ]] || exit 14
+[[ -f "$DIR/record" ]] || exit 10
+read -r port mark <"$DIR/record" || true
+[[ "$port" =~ ^[0-9]+$ && "$mark" =~ ^node-hardening-[0-9A-Z-]+$ ]] || { echo "the record $DIR/record is malformed" >&2; exit 13; }
 
-removed=0
-# Only rules with the scenario's port AND comment: never a rule you added yourself.
-while true; do
-  c=0
-  iptables -w 5 -C INPUT -p udp --dport "$port" -m comment --comment "$COMMENT" -j DROP 2>/dev/null || c=$?
-  ((c != 1)) || break
-  ((c == 0)) || { echo "iptables -C failed (exit $c)" >&2; exit 13; }
-  iptables -w 5 -D INPUT -p udp --dport "$port" -m comment --comment "$COMMENT" -j DROP
-  removed=$((removed + 1))
-done
+rules="$(iptables -w 5 -S INPUT)" || exit 13
+grep -q '^-P INPUT ' <<<"$rules" || { echo "unexpected iptables output" >&2; exit 13; }
+if ! grep -qE -- "--comment \"?${mark}\"?( |\$)" <<<"$rules"; then
+  rm -f "$DIR/record"
+  exit 11
+fi
+iptables -w 5 -D INPUT -p udp --dport "$port" -m comment --comment "$mark" -j DROP || exit 13
 # The injection is undone: remove the record so a second reset is a no-op.
-rm -f "$DIR/port"
-((removed > 0)) || exit 11
+rm -f "$DIR/record"
 REMOTE
 
 case "$rc" in
   0) log "Firewall rule from the injection removed on ${NODE}." ;;
   10) log "Nothing to restore on ${NODE}: no injection recorded there." ;;
   11) log "The rule from the injection was already gone on ${NODE} (fixed by hand)." ;;
+  14) die "The injection on ${NODE} was made by an older version of this lab (record /var/lib/k8s-break-fix/cni-cross-node/port). Undo it by hand: delete the rule with the comment node-hardening and that file." ;;
   13) die "Could not read the firewall or the injection record on ${NODE}; nothing changed there and the record is kept. Fix that and run reset again." ;;
   *) die "Could not reset ${NODE} (ssh or sudo error, exit ${rc})." ;;
 esac
 
-# Remove the workload, but only if THIS scenario created the namespace: it is
-# shared with other scenarios. Wait for the deletion, so the next injection
-# does not find it still Terminating.
-# A failed lookup is an error: otherwise a transient API failure here would
-# skip the deletion, verify.sh would pass on its own probe pods, and the
-# scenario would be "recovered" with its namespace still there.
-ns_info="$(kubectl get namespace "$NS" --ignore-not-found -o jsonpath='{.metadata.name} {.metadata.labels.k8s-break-fix-lab/scenario}')" ||
-  die "Cannot read namespace ${NS} (is the API server reachable?); state not changed."
-owner="${ns_info#* }"
-[[ -n "$ns_info" ]] || owner=""
-if [[ "$owner" == "$SCENARIO" ]]; then
-  delete_scenario_namespace "$NS" "$TIMEOUT"
-elif [[ -n "$ns_info" ]]; then
-  log "Namespace ${NS} exists but was not created by ${SCENARIO} (label: '${owner:-none}'); left untouched."
+# Remove the workload, but only if THIS injection created the namespace.
+read_scenario_namespace "$NS" "$SCENARIO"
+if [[ "$NS_STATE" == ours ]]; then
+  delete_scenario_namespace "$NS" "$NS_UID" "$TIMEOUT"
 fi
 
 # verify.sh reports the health, decides the exit code and marks the state as
