@@ -17,6 +17,8 @@ Environment switches:
                         kube-proxy runs on every node it does not exclude (Lab 10)
   API_DS=down           calls on DaemonSet kube-proxy fail
   MOCK_EXEC_DOWN=1      every "kubectl exec client" fails like an API error
+  MOCK_WEB_LOCALHOST=1  "web" resolves to 127.0.0.1 in the client (upstream DNS
+                        answer for the bare name, Lab 10 trap): connection refused
   root/etc/kubernetes/manifests/kube-apiserver.yaml  if it has "- --etcd-server=",
                         the API server is down for every call (Lab 4)
   MOCK_NODE_READY=x     Ready status of every node (default: True, or False
@@ -195,9 +197,17 @@ if "exec client" in j and os.environ.get("MOCK_EXEC_DOWN"):
     sys.exit(1)
 if "exec client" in j:
     # Lab 10: no kube-proxy on the client's node (node01) -> no rules for web.
-    if "node01" in excluded and "wget" in j and re.search(r"\bweb\b", j.split("wget")[-1]):
-        sys.stderr.write("wget: download timed out\n")
-        sys.exit(1)
+    if "nslookup web.break-fix-app.svc.cluster.local" in j:
+        out("Server:\t\t10.96.0.10\nAddress:\t10.96.0.10:53\n\nName:\tweb.break-fix-app.svc.cluster.local\nAddress: 10.107.223.132\n")
+    if "node01" in excluded and "wget" in j:
+        url = j.split("wget")[-1]
+        by_name = re.search(r"\bweb\b", url) and "10.107.223.132" not in url
+        if by_name and os.environ.get("MOCK_WEB_LOCALHOST"):
+            sys.stderr.write("wget: can't connect to remote host (127.0.0.1): Connection refused\n")
+            sys.exit(1)
+        if by_name or "10.107.223.132" in url:
+            sys.stderr.write("wget: download timed out\n")
+            sys.exit(1)
     if os.environ.get("MOCK_EXEC_DOWN_AFTER_BREAK") and probe_path == "/healthz":
         sys.stderr.write("error: unable to upgrade connection: The connection to the server was refused\n")
         sys.exit(1)
@@ -271,6 +281,8 @@ if a[:4] == ["get", "nodes", "-o", "name"]:
     out("".join("node/%s\n" % n for n in NODES))
 if "get pods -l app=web" in j and "podIP" in j:
     out("10.244.2.94")
+if "get service web" in j and "clusterIP" in j:
+    out("10.107.223.132")
 # Deployment web (Lab 9: readiness probe)
 if os.environ.get("API_DEPLOY") == "down" and "deployment web" in j:
     refused()

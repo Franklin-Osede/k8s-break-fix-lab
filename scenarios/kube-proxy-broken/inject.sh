@@ -129,21 +129,30 @@ kubectl -n "$NS" wait pod client --for=condition=Ready --timeout="${TIMEOUT}s" >
   fail "The client pod did not become ready."
 web_ip="$(kubectl -n "$NS" get pods -l app=web -o jsonpath='{.items[0].status.podIP}')" ||
   fail "Could not read the web pod IP."
+cluster_ip="$(kubectl -n "$NS" get service web -o jsonpath='{.spec.clusterIP}')" ||
+  fail "Could not read the ClusterIP of Service web."
 
-# 3. Only mark the scenario active on positive evidence: the client reaches the
-# web pod directly (app and network are fine), and wget itself reports the
-# failure through the Service name. A kubectl/API error is never evidence.
+# 3. Only mark the scenario active on evidence of exactly this break: the web
+# pod answers directly (app and pod network are fine), the full name resolves
+# to the ClusterIP, and both the ClusterIP and the name "web" time out (no
+# rule on this node). Seen on the real cluster: right after the Service is
+# created, "web" can briefly resolve to 127.0.0.1 (the upstream DNS answers
+# the bare name "web." with 127.0.0.1, and CoreDNS may still cache NXDOMAIN
+# for the new name); a refused connection to 127.0.0.1 is NOT this break, so
+# wait it out. A kubectl/API error is never evidence either.
 pod_ok() {
   grep -q 'Welcome to nginx' <<<"$(kubectl -n "$NS" exec client -- wget -qO- -T 3 "http://${web_ip}/" 2>/dev/null || true)"
 }
-service_fails() {
-  local o
-  o="$(kubectl -n "$NS" exec client -- wget -qO- -T 3 "http://web/" 2>&1 || true)"
-  grep -qE "^wget: (download timed out|can't connect to remote host)" <<<"$o"
+name_resolves() {
+  grep -qE "^Address:[[:space:]]+${cluster_ip//./\\.}\$" \
+    <<<"$(kubectl -n "$NS" exec client -- nslookup "web.${NS}.svc.cluster.local" 2>/dev/null || true)"
+}
+times_out() { # <host>
+  grep -qx 'wget: download timed out' <<<"$(kubectl -n "$NS" exec client -- wget -qO- -T 3 "http://$1/" 2>&1 || true)"
 }
 deadline=$((SECONDS + TIMEOUT))
-until pod_ok && service_fails; do
-  ((SECONDS < deadline)) || fail "Could not confirm the break (the web pod must answer directly while http://web fails in wget)."
+until pod_ok && name_resolves && times_out "$cluster_ip" && times_out web; do
+  ((SECONDS < deadline)) || fail "Could not confirm the break (the web pod must answer directly, web.${NS}.svc.cluster.local resolve to ${cluster_ip}, and both ${cluster_ip} and web time out)."
   sleep 3
 done
 

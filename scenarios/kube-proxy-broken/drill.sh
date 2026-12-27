@@ -6,9 +6,14 @@
 # Checked on the real cluster (2026-12-27): kube-proxy runs as a DaemonSet, one
 # pod per node, mode iptables ("Using iptables Proxier"), Service rules in the
 # nat table chain KUBE-SERVICES with comments like "<ns>/<svc>... cluster IP".
-# UNVERIFIED until the first real self-test: how wget fails through the
-# Service (timed out or refused), and that the DaemonSet controller removes the
-# pod from the excluded node.
+# Checked on the real cluster (2026-12-27, run kube-proxy-broken-20261227T094129Z
+# and manual captures): the DaemonSet controller removes the pod from the
+# excluded node (DESIRED 2); node01 keeps its old rules (kube-dns, kubernetes)
+# but has none for break-fix-app/web; wget to the ClusterIP and to "web" gives
+# "wget: download timed out". Trap: the upstream DNS answers the bare name
+# "web." with 127.0.0.1, so right after the Service is created "web" can
+# resolve to 127.0.0.1 ("can't connect to remote host (127.0.0.1): Connection
+# refused"); inject.sh waits that out, and S03 requires the timeout.
 # Usage: drill.sh <symptom|diagnose|fix|clean> [node]   (default node: node01)
 # Functions are called indirectly by drill_main and check; upper-case values
 # come from load_vars.
@@ -110,15 +115,24 @@ symptom() {
   step S03 "The symptom"
   run "kubectl -n $NS exec client -- wget -qO- -T 3 web"
   expect_error "client cannot reach http://web"
-  expect_out "^wget: " "wget itself reports the failure (DNS and kubectl work)"
+  expect_out "wget: download timed out" "the request times out"
 }
 
 diagnose() {
-  local web_ip other
+  local web_ip other cluster_ip
   web_ip="$(kubectl -n "$NS" get pods -l app=web -o jsonpath='{.items[0].status.podIP}')"
   other="$(kubectl -n "$NS" get pods -l app=web -o jsonpath='{.items[0].spec.nodeName}')"
+  cluster_ip="$(kubectl -n "$NS" get service web -o jsonpath='{.spec.clusterIP}')"
   save_var WEB_IP "$web_ip"
   save_var OTHER "$other"
+  save_var CLUSTER_IP "$cluster_ip"
+
+  step D00 "The name and the Service IP"
+  run "kubectl -n $NS exec client -- nslookup web.${NS}.svc.cluster.local"
+  expect_out "Address:[[:space:]]+${cluster_ip//./\\.}\$" "the name resolves to the ClusterIP ${cluster_ip}, so DNS works"
+  run "kubectl -n $NS exec client -- wget -qO- -T 3 ${cluster_ip}"
+  expect_error "the ClusterIP does not answer"
+  expect_out "wget: download timed out" "the ClusterIP times out"
 
   step D01 "The pod IP"
   run "kubectl -n $NS exec client -- wget -qO- -T 3 ${web_ip} | grep title"
