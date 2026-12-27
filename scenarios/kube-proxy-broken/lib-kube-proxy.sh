@@ -15,7 +15,10 @@ current_affinity() {
 # Ownership mark: an annotation on the DaemonSet itself, "<unique id>_g<N>".
 # inject.sh adds it IN THE SAME JSON Patch as the affinity, so either both
 # exist or neither does: a rejected patch claims nothing, and an interrupted
-# inject still leaves proof of what it added. There is no local record.
+# inject still leaves proof of what it added.
+# The mark alone proves nothing about WHO wrote it, so inject.sh also records it
+# in MARK_FILE before the patch, and only a mark equal to that record counts.
+# The record alone proves nothing either (the patch may have been rejected).
 # <N> is the DaemonSet's metadata.generation right after that patch. The API
 # server raises the generation on every spec change, so while it is still <N>
 # nobody touched the spec and the affinity is the one inject.sh added. Any later
@@ -25,15 +28,28 @@ current_affinity() {
 # In a JSON Pointer the "/" of the key is written "~1".
 OWNER_KEY="k8s-break-fix-lab/injection"
 OWNER_PATH="/metadata/annotations/k8s-break-fix-lab~1injection"
+# shellcheck disable=SC2034  # used by inject.sh and reset.sh
+MARK_FILE="${STATE_DIR}/kube-proxy-broken-mark"
+
+# The mark of this lab's last injection, from MARK_FILE. Fails if there is no
+# record or it does not have exactly the format inject.sh writes: the value
+# ends up in JSON and in the drill's command line, so nothing else may pass.
+recorded_mark() {
+  local mark
+  mark="$(cat "$MARK_FILE" 2>/dev/null)" || return 1
+  owner_generation "$mark" >/dev/null || return 1
+  printf '%s' "$mark"
+}
 
 # The current ownership mark ("" if none). Fails if the API fails.
 current_owner() {
   kubectl -n kube-system get daemonset kube-proxy -o jsonpath="{.metadata.annotations.${OWNER_KEY}}"
 }
 
-# The generation recorded in ownership mark $1. Fails if the mark has none.
+# The generation recorded in ownership mark $1. Fails unless the whole mark has
+# the format inject.sh writes (digits, T, Z, "-" and "_g" only).
 owner_generation() {
-  [[ "$1" =~ _g([0-9]+)$ ]] || return 1
+  [[ "$1" =~ ^[0-9]{8}T[0-9]{6}Z-[0-9]+-[0-9]+_g([0-9]+)$ ]] || return 1
   printf '%s' "${BASH_REMATCH[1]}"
 }
 
@@ -65,7 +81,7 @@ add_affinity_patch() {
 # JSON Patch that removes the affinity and the ownership mark, only if the mark
 # is still $2, the spec has not changed since inject.sh patched it (generation)
 # AND the affinity is exactly the injected one for node $1. A failed "test"
-# makes the API reject the whole patch. Fails if the mark has no generation.
+# makes the API reject the whole patch. Fails if the mark is malformed.
 remove_affinity_patch() {
   local gen
   gen="$(owner_generation "$2")" || return 1

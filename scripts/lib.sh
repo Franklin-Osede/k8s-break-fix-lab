@@ -191,17 +191,23 @@ other_worker_node() {
 # created, its short name can still resolve to 127.0.0.1 (the upstream answer
 # for the bare name), even after it worked once. Hypothesis (UNVERIFIED): one
 # CoreDNS replica still caches NXDOMAIN while the other already knows the name.
-# A failed read, or no CoreDNS pod, is never "resolves".
+# A failed read, no CoreDNS pod, or a pod without an IP yet is never
+# "resolves". Only finished pods (Succeeded/Failed, e.g. evicted) are skipped:
+# they answer nobody.
 service_resolves_everywhere() { # <ns> <service> <cluster-ip>
-  local ips ip o
-  ips="$(kubectl -n kube-system get pods -l k8s-app=kube-dns \
-    -o jsonpath='{range .items[*]}{.status.podIP}{"\n"}{end}' 2>/dev/null)" || return 1
-  [[ -n "$ips" ]] || return 1
-  for ip in $ips; do
+  local pods name phase ip o asked=0
+  pods="$(kubectl -n kube-system get pods -l k8s-app=kube-dns \
+    -o jsonpath='{range .items[*]}{.metadata.name}|{.status.phase}|{.status.podIP}{"\n"}{end}' 2>/dev/null)" || return 1
+  while IFS='|' read -r name phase ip; do
+    [[ -n "$name" ]] || continue
+    [[ "$phase" == Succeeded || "$phase" == Failed ]] && continue
+    [[ -n "$ip" ]] || return 1
     # busybox nslookup may exit non-zero although it printed the address.
     o="$(kubectl -n "$1" exec client -- nslookup "$2.$1.svc.cluster.local" "$ip" 2>/dev/null </dev/null || true)"
     grep -qE "^Address:[[:space:]]+${3//./\\.}\$" <<<"$o" || return 1
-  done
+    asked=$((asked + 1))
+  done <<<"$pods"
+  ((asked > 0))
 }
 
 # Prints the node's Ready condition status: True, False or Unknown.

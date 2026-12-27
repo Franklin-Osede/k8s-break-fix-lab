@@ -97,6 +97,11 @@ affinity_is_injected() {
   o="$(out_or_fail current_affinity)" || return 1
   [[ -n "$o" ]] && same_json "$o" "$(injected_affinity "$NODE")"
 }
+mark_is() {
+  local o
+  o="$(out_or_fail current_owner)" || return 1
+  [[ "$o" == "$1" ]]
+}
 no_ownership_mark() {
   local o
   o="$(out_or_fail current_owner)" || return 1
@@ -183,11 +188,16 @@ diagnose() {
 }
 
 fix() {
-  local owner_id
-  owner_id="$(current_owner)"
+  local mark patch
   step F01 "Remove the affinity"
-  check "the affinity carries this lab's ownership mark" test -n "$owner_id"
-  run "kubectl -n kube-system patch daemonset kube-proxy --type json -p '$(remove_affinity_patch "$NODE" "$owner_id")'"
+  # The command line only ever gets the mark this lab recorded, with its format
+  # checked, never the text of the cluster's annotation (run uses bash -c).
+  if ! mark="$(recorded_mark)" || ! patch="$(remove_affinity_patch "$NODE" "$mark")"; then
+    fail "this lab has a valid record of its ownership mark"
+    return 0
+  fi
+  check "the DaemonSet carries the ownership mark this lab recorded" mark_is "$mark"
+  run "kubectl -n kube-system patch daemonset kube-proxy --type json -p '${patch}'"
   expect_ok "DaemonSet patched"
   check "the kube-proxy DaemonSet has no affinity" no_affinity
 

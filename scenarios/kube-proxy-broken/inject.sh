@@ -62,6 +62,8 @@ fail() {
 # The resourceVersion test guarantees the generation is still DS_GEN when the
 # patch is applied, and the patch changes the spec once: it becomes DS_GEN + 1.
 owner_id="$(date -u +%Y%m%dT%H%M%SZ)-$$-${RANDOM}_g$((DS_GEN + 1))"
+printf '%s\n' "$owner_id" >"${MARK_FILE}.tmp" && mv -f "${MARK_FILE}.tmp" "$MARK_FILE" ||
+  fail "Could not record the ownership mark."
 kubectl -n kube-system patch daemonset kube-proxy --type json \
   -p "$(add_affinity_patch "$NODE" "$owner_id" "$DS_RV")" >/dev/null ||
   fail "Could not patch the kube-proxy DaemonSet (did it change since it was read?)."

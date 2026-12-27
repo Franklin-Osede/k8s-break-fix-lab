@@ -25,7 +25,8 @@ export K8S_BREAK_FIX_LAB=1
 This scenario changes a cluster component (the `kube-proxy` DaemonSet in `kube-system`):
 `inject.sh` refuses to start if that DaemonSet already has an affinity, and `reset.sh`
 only removes the affinity if it is exactly the one `inject.sh` added and the DaemonSet
-carries the annotation `k8s-break-fix-lab/injection` that was added with it. If the
+carries the annotation `k8s-break-fix-lab/injection` that was added with it, with the value
+`inject.sh` recorded in `~/.k8s-break-fix/kube-proxy-broken-mark`. If the
 DaemonSet's spec changed after the injection (also by `kubectl rollout restart`),
 `reset.sh` cannot tell whose affinity it is: it leaves it and prints the command to
 remove it. `inject.sh` refuses
