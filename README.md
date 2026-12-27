@@ -190,9 +190,9 @@ What the cases protect in every scenario it applies to:
 | Protection | Scenarios |
 | --- | --- |
 | `inject.sh` goes active only on evidence of exactly its own break; an API error, a partial answer or a refusal by 127.0.0.1 is no evidence | all |
-| An answer counts only if its command also exits 0 | all with a traffic or API check |
+| A successful answer counts only if its command also exits 0. An expected failure (a refusal, a timeout) counts only with its specific message | all with a traffic or API check |
 | A change somebody makes meanwhile is kept: patches test the value they read, and a rejected patch stops the script | coredns-broken, service-\*, readiness-probe-failing, kube-proxy-broken |
-| The shared namespace is deleted only with the recorded mark and UID, never one that took its name | the six client/web scenarios |
+| The shared namespace is deleted only if its mark and UID match the ones recorded at creation. One exception: if inject is killed before it can record the UID, the mark alone identifies it | the six client/web scenarios |
 | An interrupted inject or reset is finished by the next reset | kubelet-misconfig, kube-apiserver-misconfig, the six client/web scenarios |
 | A failed lookup is an error, never "nothing there", and keeps the records | all |
 | The state says recovered only after the cleanup; if the check fails, the namespace stays | the six client/web scenarios |

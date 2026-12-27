@@ -166,7 +166,10 @@ require_control_plane_node() {
 #   NS_RECORD_FILE   "<mark> <uid>" of the namespace this lab created last. A new
 #                    attempt never touches it until its own creation succeeded.
 #   NS_PENDING_FILE  "<mark>" of a creation whose result is not known yet
-#                    (interrupted, or the API's answer was lost).
+#                    (interrupted, or the API's answer was lost), or
+#                    "<mark> <uid>" once it is known. One rename then turns it
+#                    into the record, so there is no step that can fail halfway.
+# A recorded UID always wins: nothing read from the cluster later replaces it.
 NS_RECORD_FILE="${STATE_DIR}/namespace-record"
 NS_PENDING_FILE="${STATE_DIR}/namespace-pending"
 
@@ -190,17 +193,33 @@ require_namespace_absent() { # <ns>
 
 # Settles a creation whose result is not known: if the namespace carries the
 # pending mark, it is ours and is recorded with its UID; otherwise the creation
-# never happened. Returns 1 if the namespace cannot be read (still pending).
+# never happened. Returns 1 if that cannot be done now (still pending).
 settle_pending_namespace() { # <ns>
-  local pending info
+  local mark uid recorded="" info
   [[ -f "$NS_PENDING_FILE" ]] || return 0
-  pending="$(cat "$NS_PENDING_FILE")" || return 1
-  info="$(kubectl get namespace "$1" --ignore-not-found \
-    -o jsonpath='{.metadata.annotations.k8s-break-fix-lab/injection} {.metadata.uid}')" || return 1
-  if [[ -n "$pending" && "$info" == "$pending "?* ]]; then
-    write_record "$NS_RECORD_FILE" "$info" || return 1
+  read -r mark uid <"$NS_PENDING_FILE" || true
+  [[ ! -f "$NS_RECORD_FILE" ]] || read -r recorded _ <"$NS_RECORD_FILE" || true
+  if [[ -n "$mark" && "$mark" == "$recorded" ]]; then
+    # Already recorded with its UID, which wins. The leftover is harmless.
+    rm -f "$NS_PENDING_FILE" || true
+    return 0
   fi
-  rm -f "$NS_PENDING_FILE"
+  if [[ -z "$uid" ]]; then
+    info="$(kubectl get namespace "$1" --ignore-not-found \
+      -o jsonpath='{.metadata.annotations.k8s-break-fix-lab/injection} {.metadata.uid}')" || return 1
+    if [[ -z "$mark" || "$info" != "$mark "?* ]]; then
+      rm -f "$NS_PENDING_FILE"
+      return
+    fi
+    write_record "$NS_PENDING_FILE" "$info" || return 1
+  fi
+  mv -f "$NS_PENDING_FILE" "$NS_RECORD_FILE"
+}
+
+# Forgets the namespace once it is gone. The pending file goes first: if it
+# cannot be removed the record stays, so its UID keeps winning.
+forget_namespace() {
+  rm -f "$NS_PENDING_FILE" && rm -f "$NS_RECORD_FILE"
 }
 
 create_owned_namespace() {
@@ -227,7 +246,7 @@ YAML
     return 1
   }
   [[ "$uid" =~ ^[A-Za-z0-9-]+$ ]] || return 1
-  write_record "$NS_RECORD_FILE" "$mark $uid" && rm -f "$NS_PENDING_FILE"
+  write_record "$NS_PENDING_FILE" "$mark $uid" && mv -f "$NS_PENDING_FILE" "$NS_RECORD_FILE"
 }
 
 # Prints the first Ready worker node other than the given one (empty if none).
@@ -298,7 +317,7 @@ read_scenario_namespace() { # <ns> <scenario>
     -o jsonpath='{.metadata.uid}|{.metadata.labels.k8s-break-fix-lab/scenario}|{.metadata.annotations.k8s-break-fix-lab/injection}')" ||
     die "Cannot read namespace $1 (is the API server reachable?); state not changed."
   if [[ -z "$info" ]]; then
-    rm -f "$NS_RECORD_FILE"
+    forget_namespace || die "Cannot remove the records of namespace $1 in ${STATE_DIR}."
     return 0
   fi
   IFS='|' read -r NS_UID label mark <<<"$info"
@@ -334,7 +353,7 @@ JSON
     ((SECONDS < deadline)) || die "Namespace $1 was not deleted within $3s."
     sleep 1
   done
-  rm -f "$NS_RECORD_FILE"
+  forget_namespace || die "Namespace $1 deleted, but its records in ${STATE_DIR} cannot be removed."
   log "Namespace $1 deleted."
 }
 
