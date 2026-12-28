@@ -53,3 +53,18 @@ seed_apiserver_manifest() {
   APISERVER_SHA="$(sha256sum <"$APISERVER_MANIFEST" | awk '{print $1}')"
 }
 lab4_records() { ls -A "$MOCK_STATE/root/var/lib/k8s-break-fix/kube-apiserver-misconfig/" 2>/dev/null | tr '\n' ' '; }
+# Lab 11. The fake ssh maps /etc/kubernetes/ in the scripts it runs, so the
+# paths inside this manifest are the mapped ones too.
+seed_scheduler_manifest() {
+  local root="$MOCK_STATE/root"
+  mkdir -p "$root/etc/kubernetes/manifests"
+  SCHEDULER_MANIFEST="$root/etc/kubernetes/manifests/kube-scheduler.yaml"
+  printf 'apiVersion: v1\nkind: Pod\nmetadata:\n  name: kube-scheduler\nspec:\n  containers:\n  - command:\n    - kube-scheduler\n    - --authentication-kubeconfig=%s\n    - --kubeconfig=%s\n    - --leader-elect=true\n' \
+    "$root/etc/kubernetes/scheduler.conf" "$root/etc/kubernetes/scheduler.conf" >"$SCHEDULER_MANIFEST"
+  chmod 600 "$SCHEDULER_MANIFEST"
+  SCHEDULER_SHA="$(scheduler_sha)"
+  LAB11="$R/scenarios/kube-scheduler-misconfig"
+  export MOCK_SSH_EXEC=1 VERIFY_STABLE=0 VERIFY_TIMEOUT=2 INJECT_TIMEOUT=3
+}
+scheduler_sha() { sha256sum <"$SCHEDULER_MANIFEST" | awk '{print $1}'; }
+lab11_records() { ls -A "$MOCK_STATE/root/var/lib/k8s-break-fix/kube-scheduler-misconfig/" 2>/dev/null | tr '\n' ' '; }

@@ -71,6 +71,13 @@ Environment switches:
   MOCK_APPLY_FAIL=1     "kubectl apply" fails and creates nothing (interrupted inject)
   MOCK_EXEC_DOWN_AFTER_BREAK=1  "kubectl exec" fails like an API error once Lab 5,
                         6, 7, 8 or 9 is broken
+  root/etc/kubernetes/manifests/kube-scheduler.yaml  if it points to
+                        kube-scheduler.conf, the scheduler is down (Lab 11): pods
+                        created or scaled up since stay Pending
+  web-replicas          spec.replicas of Deployment web (default 1; Lab 11)
+  MOCK_WEB_PLACED=1     somebody placed the Pending web pod by hand (nodeName)
+  MOCK_NOT_SCHEDULED=1  the scheduler pod is Ready, but new pods get no node
+  MOCK_REPLICAS_CONCURRENT=1  Deployment web is scaled to 3 right before every patch
   pods/<name>           pods in "default" (content: their probe label value)
 """
 import json, os, re, signal, sys
@@ -172,6 +179,23 @@ if a[:2] == ["get", "node"] and "Ready" in j:
 if a[:2] == ["get", "node"]:
     out("node/" + a[2] + "\n")
 
+# Lab 11: the scheduler and what depends on it
+SCHED = os.path.join(S, "root", "etc", "kubernetes", "manifests", "kube-scheduler.yaml")
+sched_ok = not (os.path.exists(SCHED) and "kube-scheduler.conf" in open(SCHED).read())
+REPL = os.path.join(S, "web-replicas")
+replicas = int(open(REPL).read()) if os.path.exists(REPL) else 1
+web_up = replicas if sched_ok or os.environ.get("MOCK_WEB_PLACED") else 1
+if "component=kube-scheduler" in j:
+    out("Running|%s\n" % sched_ok)
+if a[:4] == ["-n", "default", "get", "pod"] and "spec.nodeName" in j:
+    if not os.path.exists(os.path.join(PODS, a[4])):
+        sys.exit(1)
+    out("node02" if sched_ok and not os.environ.get("MOCK_NOT_SCHEDULED") else "")
+if "get deployment web --ignore-not-found -o name" in j:
+    out("" if os.path.exists(os.path.join(S, "no-workload")) else "deployment.apps/web\n")
+if "get pods -l app=web" in j and "PodScheduled" in j:
+    out("Running|node02|True\n" * web_up + "Pending||\n" * (replicas - web_up))
+
 # namespace break-fix-app
 if a[:2] == ["create", "-f"]:
     doc = sys.stdin.read()
@@ -245,6 +269,8 @@ if "delete namespace" in j or (a[:2] == ["delete", "--raw"] and a[2].endswith("/
     if ns_exists:
         open(os.path.join(S, "log-ns"), "a").write("deleted %s%s\n" % (ns_uid, " by uid" if a[1] == "--raw" else ""))
         os.remove(NS)
+    if os.path.exists(REPL):
+        os.remove(REPL)
     if os.path.exists(NOWL):
         os.remove(NOWL)
     out("")
@@ -500,6 +526,17 @@ if "get service web" in j and "clusterIP" in j:
 # Deployment web (Lab 9: readiness probe)
 if os.environ.get("API_DEPLOY") == "down" and "deployment web" in j:
     refused()
+if "patch deployment web" in j and "/spec/replicas" in j:
+    if os.environ.get("MOCK_REPLICAS_CONCURRENT"):
+        replicas = 3
+        open(REPL, "w").write("3")
+    for op in json.loads(a[a.index("-p") + 1]):
+        if op["op"] == "test" and op["value"] != replicas:
+            sys.stderr.write("The request is invalid: the server rejected our request due to an error in our request (test operation failed)\n")
+            sys.exit(1)
+        if op["op"] == "replace":
+            open(REPL, "w").write(str(op["value"]))
+    out("deployment.apps/web patched\n")
 if "patch deployment web" in j and "--type json" in j:
     if os.environ.get("MOCK_DEPLOY_CONCURRENT"):
         probe_path = "/index.html"
@@ -516,7 +553,7 @@ if "get deployment web" in j and "readinessProbe.httpGet.path" in j:
 if "get deployment web" in j and "readinessProbe}" in j:
     out("" if no_probe else json.dumps({"httpGet": {"path": probe_path, "port": 80}, "periodSeconds": 2}))
 if "get deployment web" in j and "updatedReplicas" in j:
-    out("1/1/1/2/2" if web_ready else "1/1//2/2")
+    out("%d/%d/%d/2/2" % (replicas, replicas, web_up) if web_ready else "1/1//2/2")
 if "get deployment web" in j and "containerPort" in j:
     out("%s=80\n" % os.environ.get("MOCK_PORT_NAME", "") if "range" in j else "80")
 if "service-name=web" in j and "ports[0].port" in j:

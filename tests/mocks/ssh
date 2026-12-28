@@ -15,6 +15,7 @@
 # MOCK_KUBELET=<state>  what "systemctl is-active kubelet" prints (default active)
 # MOCK_CONTAINERD=<state>, MOCK_CRI=<cri-ok|cri-down>  Lab 3 verify's node check
 # MOCK_APISERVER_LOG=<text>  the newest kube-apiserver log (Lab 4 inject evidence)
+# MOCK_SCHEDULER_LOG=<text>  the newest kube-scheduler log (Lab 11 inject evidence)
 # MOCK_CONTAINERD_STOPPED=@<epoch>  containerd's InactiveEnterTimestamp (Lab 3 drill)
 # MOCK_JOURNAL=<file>   the kubelet journal (see the journalctl case below)
 # MOCK_JOURNAL_FAIL=1   journalctl prints only an error and exits 1
@@ -97,6 +98,16 @@ case "$cmd" in
       echo "Error: unknown flag: --etcd-server"
     else
       echo 'I1227 08:35:12.874359       1 secure_serving.go:213] Serving securely on [::]:6443'
+    fi
+    ;;
+  *"crictl logs"*"kube-scheduler"*)
+    # Lab 11: the same for the scheduler.
+    if [[ -n "${MOCK_SCHEDULER_LOG:-}" ]]; then
+      echo "$MOCK_SCHEDULER_LOG"
+    elif grep -q 'kube-scheduler\.conf' "$root/etc/kubernetes/manifests/kube-scheduler.yaml" 2>/dev/null; then
+      echo 'E1228 12:00:00.000000       1 run.go:72] "command failed" err="stat /etc/kubernetes/kube-scheduler.conf: no such file or directory"'
+    else
+      echo 'I1228 12:00:00.000000       1 leaderelection.go:271] successfully acquired lease kube-system/kube-scheduler'
     fi
     ;;
   *"systemctl show containerd -p InactiveEnterTimestamp"*)

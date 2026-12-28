@@ -91,7 +91,7 @@ depends on the scenario, from 60 to 180 seconds:
 | --- | --- |
 | kubelet-down, service-no-endpoints, service-wrong-targetport | 60 s |
 | kubelet-misconfig, readiness-probe-failing | 90 s |
-| containerd-down, cni-cross-node, coredns-broken, kube-proxy-broken | 120 s (cni-cross-node also waits up to `VERIFY_POD_TIMEOUT`=180 s for its test pods) |
+| containerd-down, cni-cross-node, coredns-broken, kube-proxy-broken, kube-scheduler-misconfig | 120 s (cni-cross-node also waits up to `VERIFY_POD_TIMEOUT`=180 s for its test pods) |
 | kube-apiserver-misconfig | 180 s |
 
 `verify.sh --once` (scenarios with a self-test) observes once and answers at once.
@@ -191,11 +191,11 @@ What the cases protect in every scenario it applies to:
 | --- | --- |
 | `inject.sh` goes active only on evidence of exactly its own break; an API error, a partial answer or a refusal by 127.0.0.1 is no evidence | all |
 | A successful answer counts only if its command also exits 0. An expected failure (a refusal, a timeout) counts only with its specific message. For `nslookup`, only the printed address counts: busybox can exit non-zero after resolving | all with a traffic or API check |
-| A change somebody makes meanwhile is kept: patches test the value they read, and a rejected patch stops the script | coredns-broken, service-\*, readiness-probe-failing, kube-proxy-broken |
-| The shared namespace is deleted only if its UID is the one recorded at creation. If that record is missing, unreadable or different, reset deletes nothing and prints the command to do it by hand | the six client/web scenarios |
-| An interrupted inject or reset is finished by the next reset | kubelet-misconfig, kube-apiserver-misconfig, the six client/web scenarios |
+| A change somebody makes meanwhile is kept: patches test the value they read, and a rejected patch stops the script | coredns-broken, service-\*, readiness-probe-failing, kube-proxy-broken, kube-scheduler-misconfig |
+| The shared namespace is deleted only if its UID is the one recorded at creation. If that record is missing, unreadable or different, reset deletes nothing and prints the command to do it by hand | the six client/web scenarios, kube-scheduler-misconfig |
+| An interrupted inject or reset is finished by the next reset | kubelet-misconfig, kube-apiserver-misconfig, kube-scheduler-misconfig, the six client/web scenarios |
 | A failed lookup is an error, never "nothing there", and keeps the records | all |
-| The state says recovered only after the cleanup; if the check fails, the namespace stays | the six client/web scenarios |
+| The state says recovered only after the cleanup; if the check fails, the namespace stays | the six client/web scenarios, kube-scheduler-misconfig |
 | `verify.sh` takes the lab lock, so an old check never marks a new injection as recovered | all |
 
 What they protect in one scenario:
@@ -212,6 +212,7 @@ What they protect in one scenario:
 | service-wrong-targetport | A `targetPort` given by name is a valid fix |
 | readiness-probe-failing | Removing the probe is not a fix; another valid path is |
 | kube-proxy-broken | The affinity is removed only with the recorded mark and an unchanged spec; every node needs kube-proxy |
+| kube-scheduler-misconfig | Only a new pod that gets a node counts as fixed; a manifest fixed by hand is kept; the manifest is restored even if the namespace cannot be read |
 
 And in the tools: another cluster with the same context name is refused; `selftest.sh` names
 the right node and skips its emergency reset when inject changed nothing;
@@ -242,6 +243,7 @@ bash setup/exam-shell.sh && source ~/.bashrc
 | [service-wrong-targetport](scenarios/service-wrong-targetport/README.md) | From `client` in `break-fix-app`, `http://web` does not answer. All nodes are `Ready`. |
 | [readiness-probe-failing](scenarios/readiness-probe-failing/README.md) | From `client` in `break-fix-app`, `http://web` does not answer. All nodes are `Ready`. |
 | [kube-proxy-broken](scenarios/kube-proxy-broken/README.md) | From `client` in `break-fix-app`, `http://web` does not answer. All nodes are `Ready`. Changes the `kube-proxy` DaemonSet. |
+| [kube-scheduler-misconfig](scenarios/kube-scheduler-misconfig/README.md) | A new pod of `web` in `break-fix-app` stays `Pending`. All nodes are `Ready`. Control-plane scenario. |
 
 ## Adding a scenario
 
