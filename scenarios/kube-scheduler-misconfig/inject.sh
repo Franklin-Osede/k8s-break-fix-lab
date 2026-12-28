@@ -40,7 +40,10 @@ fail() {
 
 # 1. The workload, and the baseline: one replica, placed by a working scheduler.
 create_owned_namespace "$NS" "$SCENARIO" || fail "Could not create namespace ${NS} (it may already exist)."
-kubectl apply -f - >/dev/null <<YAML || fail "Could not create the workload."
+# "create", not "apply": a Deployment that somebody else made is never adopted. Its
+# UID, returned by the creation, ties the later patch to this very object.
+web_uid="$(
+  kubectl create -f - -o jsonpath='{.metadata.uid}' <<YAML
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -62,6 +65,8 @@ spec:
         ports:
         - containerPort: 80
 YAML
+)" || fail "Could not create the workload."
+[[ "$web_uid" =~ $UID_FORMAT ]] || fail "The web Deployment was created without a valid UID."
 log "Waiting up to ${TIMEOUT}s for the first web pod."
 kubectl -n "$NS" rollout status deployment/web --timeout="${TIMEOUT}s" >/dev/null 2>&1 ||
   fail "The web Deployment did not become ready, even before the injection."
@@ -102,10 +107,12 @@ REMOTE
 ((rc == 0)) || fail "Injection failed on ${NODE} (exit ${rc})."
 
 # 3. Evidence that exactly this break took effect: the newest scheduler
-# container failed because it cannot find that kubeconfig.
+# container failed because it cannot find that kubeconfig. The text counts only
+# if every command that produced it (ssh, crictl ps, crictl logs) succeeded.
 path_rejected() {
-  grep -qE '/etc/kubernetes/kube-scheduler\.conf: no such file or directory' <<<"$(lab_on_node "$NODE" \
-    "sudo -n crictl logs \$(sudo -n crictl ps -a --name kube-scheduler -l -q) 2>&1 | tail -n 20" 2>/dev/null || true)"
+  local o
+  o="$(lab_on_node "$NODE" 'set -o pipefail; id="$(sudo -n crictl ps -a --name kube-scheduler -l -q)" && [ -n "$id" ] && sudo -n crictl logs "$id" 2>&1 | tail -n 20' 2>/dev/null)" || return 1
+  grep -qE '/etc/kubernetes/kube-scheduler\.conf: no such file or directory' <<<"$o"
 }
 log "Manifest changed on ${NODE}; waiting up to ${TIMEOUT}s for the scheduler to fail on it."
 deadline=$((SECONDS + TIMEOUT))
@@ -114,15 +121,19 @@ until path_rejected; do
   sleep "$INTERVAL"
 done
 
-# 4. The symptom: scale web to two. The patch tests the value it replaces.
+# 4. The symptom: scale web to two. The patch tests the value it replaces, and the
+# UID: another Deployment that took the name is never scaled.
 kubectl -n "$NS" patch deployment web --type json \
-  -p '[{"op":"test","path":"/spec/replicas","value":1},{"op":"replace","path":"/spec/replicas","value":2}]' >/dev/null ||
-  fail "Could not scale the web Deployment (did somebody change it?)."
+  -p "[{\"op\":\"test\",\"path\":\"/metadata/uid\",\"value\":\"${web_uid}\"},{\"op\":\"test\",\"path\":\"/spec/replicas\",\"value\":1},{\"op\":\"replace\",\"path\":\"/spec/replicas\",\"value\":2}]" >/dev/null ||
+  fail "Could not scale the web Deployment (did somebody change or replace it?)."
 
 # Exactly one pod runs and one is Pending, without a node and without a
-# PodScheduled condition: no scheduler has even looked at it.
+# PodScheduled condition: no scheduler has even looked at it. And web is still
+# the Deployment created above, with the two replicas set above.
 new_pod_ignored() {
   local o
+  o="$(kubectl -n "$NS" get deployment web -o jsonpath='{.metadata.uid}|{.spec.replicas}' 2>/dev/null)" || return 1
+  [[ "$o" == "${web_uid}|2" ]] || return 1
   o="$(kubectl -n "$NS" get pods -l app=web \
     -o jsonpath='{range .items[*]}{.status.phase}|{.spec.nodeName}|{.status.conditions[?(@.type=="PodScheduled")].status}{"\n"}{end}' 2>/dev/null)" || return 1
   [[ "$(grep -c . <<<"$o")" == 2 ]] && grep -qxF 'Pending||' <<<"$o" && grep -qE '^Running\|.+\|True$' <<<"$o"

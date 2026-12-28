@@ -212,7 +212,7 @@ What they protect in one scenario:
 | service-wrong-targetport | A `targetPort` given by name is a valid fix |
 | readiness-probe-failing | Removing the probe is not a fix; another valid path is |
 | kube-proxy-broken | The affinity is removed only with the recorded mark and an unchanged spec; every node needs kube-proxy |
-| kube-scheduler-misconfig | Only a new pod that gets a node counts as fixed; a manifest fixed by hand is kept; the manifest is restored even if the namespace cannot be read |
+| kube-scheduler-misconfig | Only a new pod that gets a node counts as fixed; a manifest fixed by hand, or edited during the reset, is kept; the manifest is restored even if the namespace cannot be read; `reset.sh` needs a working scheduler, not a ready `web` |
 
 And in the tools: another cluster with the same context name is refused; `selftest.sh` names
 the right node and skips its emergency reset when inject changed nothing;

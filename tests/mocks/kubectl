@@ -75,6 +75,12 @@ Environment switches:
                         kube-scheduler.conf, the scheduler is down (Lab 11): pods
                         created or scaled up since stay Pending
   web-replicas          spec.replicas of Deployment web (default 1; Lab 11)
+  API_SCHED=down        reading the scheduler pod fails; API_SCHED=once: only the
+                        first read does
+  web-uid               UID of Deployment web (Lab 11)
+  MOCK_WEB_REPLACED=1   right before every patch somebody replaces Deployment web by
+                        another one with the same replicas
+  MOCK_WEB_UNREADY=1    no web pod is ready, for a reason of its own
   MOCK_WEB_PLACED=1     somebody placed the Pending web pod by hand (nodeName)
   MOCK_NOT_SCHEDULED=1  the scheduler pod is Ready, but new pods get no node
   MOCK_REPLICAS_CONCURRENT=1  Deployment web is scaled to 3 right before every patch
@@ -185,7 +191,13 @@ sched_ok = not (os.path.exists(SCHED) and "kube-scheduler.conf" in open(SCHED).r
 REPL = os.path.join(S, "web-replicas")
 replicas = int(open(REPL).read()) if os.path.exists(REPL) else 1
 web_up = replicas if sched_ok or os.environ.get("MOCK_WEB_PLACED") else 1
+WUID = os.path.join(S, "web-uid")
+web_uid = open(WUID).read() if os.path.exists(WUID) else "uid-web-0"
 if "component=kube-scheduler" in j:
+    seen = os.path.join(S, "sched-read")
+    if os.environ.get("API_SCHED") == "down" or os.environ.get("API_SCHED") == "once" and not os.path.exists(seen):
+        open(seen, "w").close()
+        refused()
     out("Running|%s\n" % sched_ok)
 if a[:4] == ["-n", "default", "get", "pod"] and "spec.nodeName" in j:
     if not os.path.exists(os.path.join(PODS, a[4])):
@@ -199,6 +211,14 @@ if "get pods -l app=web" in j and "PodScheduled" in j:
 # namespace break-fix-app
 if a[:2] == ["create", "-f"]:
     doc = sys.stdin.read()
+    if "kind: Deployment" in doc:
+        if os.environ.get("MOCK_APPLY_FAIL"):
+            open(NOWL, "w").close()
+            sys.stderr.write("error: failed to create the workload\n")
+            sys.exit(1)
+        web_uid = "uid-web-%d" % os.getpid()
+        open(WUID, "w").write(web_uid)
+        out(web_uid)
     if "kind: Pod" in doc:
         for d in doc.split("\n---"):
             m = re.search(r"\n  name: (\S+)", "\n" + d)
@@ -530,8 +550,11 @@ if "patch deployment web" in j and "/spec/replicas" in j:
     if os.environ.get("MOCK_REPLICAS_CONCURRENT"):
         replicas = 3
         open(REPL, "w").write("3")
+    if os.environ.get("MOCK_WEB_REPLACED"):
+        web_uid = "uid-of-somebody-else"
+        open(WUID, "w").write(web_uid)
     for op in json.loads(a[a.index("-p") + 1]):
-        if op["op"] == "test" and op["value"] != replicas:
+        if op["op"] == "test" and op["value"] != (web_uid if op["path"] == "/metadata/uid" else replicas):
             sys.stderr.write("The request is invalid: the server rejected our request due to an error in our request (test operation failed)\n")
             sys.exit(1)
         if op["op"] == "replace":
@@ -552,6 +575,10 @@ if "get deployment web" in j and "readinessProbe.httpGet.path" in j:
     out(probe_path)
 if "get deployment web" in j and "readinessProbe}" in j:
     out("" if no_probe else json.dumps({"httpGet": {"path": probe_path, "port": 80}, "periodSeconds": 2}))
+if "get deployment web" in j and "{.metadata.uid}|{.spec.replicas}" in j:
+    out("%s|%d" % (web_uid, replicas))
+if "get deployment web" in j and "updatedReplicas" in j and os.environ.get("MOCK_WEB_UNREADY"):
+    out("%d/%d//2/2" % (replicas, replicas))
 if "get deployment web" in j and "updatedReplicas" in j:
     out("%d/%d/%d/2/2" % (replicas, replicas, web_up) if web_ready else "1/1//2/2")
 if "get deployment web" in j and "containerPort" in j:

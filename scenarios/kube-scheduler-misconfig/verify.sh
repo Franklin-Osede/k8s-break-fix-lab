@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Checks whether the kube-scheduler-misconfig scenario has been fixed.
 # All of these are required:
-#   1. every replica of web is up to date and ready,
+#   1. web has at least two replicas, all up to date and ready,
 #   2. the kube-scheduler pod is Running and Ready, for VERIFY_STABLE seconds,
 #   3. a NEW pod gets a node. Without this, placing the Pending pod by hand
 #      (nodeName) or scaling web down would look like a fix.
@@ -42,19 +42,24 @@ lab_lock
 # recorded and the next check deletes it.
 trap 'delete_recorded_probes || true' EXIT
 
-owner="$(kubectl get namespace "$NS" -o jsonpath='{.metadata.labels.k8s-break-fix-lab/scenario}' 2>/dev/null || true)"
-if [[ "$owner" != "$SCENARIO" ]]; then
-  printf 'ERROR: the namespace %s of this scenario was not found. Run ./inject.sh first.\n' "$NS" >&2
-  exit 2
-fi
+# The namespace must be the one inject.sh created, by its recorded UID: one with
+# the same name and label proves nothing. With any doubt lib.sh exits 2.
+require_own_namespace() {
+  read_scenario_namespace "$NS" "$SCENARIO"
+  [[ "$NS_STATE" == ours ]] || {
+    printf 'ERROR: the namespace %s of this scenario was not found. Run ./inject.sh first.\n' "$NS" >&2
+    exit 2
+  }
+}
+require_own_namespace
 
-# Returns 0 every replica ready | 1 not | 2 could not read.
+# Returns 0 two or more replicas, all ready | 1 not | 2 could not read.
 web_ready() {
   local o want updated ready gen seen
   o="$(kubectl -n "$NS" get deployment web \
     -o jsonpath='{.spec.replicas}/{.status.updatedReplicas}/{.status.readyReplicas}/{.metadata.generation}/{.status.observedGeneration}' 2>/dev/null)" || return 2
   IFS=/ read -r want updated ready gen seen <<<"$o"
-  [[ "$want" =~ ^[1-9][0-9]*$ && "$updated" == "$want" && "$ready" == "$want" && "$gen" == "$seen" ]]
+  [[ "$want" =~ ^[0-9]+$ ]] && ((want >= 2)) && [[ "$updated" == "$want" && "$ready" == "$want" && "$gen" == "$seen" ]]
 }
 cannot_look() {
   printf 'ERROR: %s\n' "$1" >&2
@@ -71,8 +76,10 @@ while true; do
     left=$((deadline - SECONDS))
     ((left > 0)) || left=0
     wait_for_scheduler "$left" "$STABLE" || rc=$?
-    ((rc != 2)) || cannot_look "could not create, read or delete the test pod."
+    ((rc != 2)) || cannot_look "could not read the scheduler, or create, read or delete the test pod."
     if ((rc == 0)); then
+      # Still the same namespace after all that waiting?
+      require_own_namespace
       printf 'RECOVERED: every web pod is ready, and a new pod gets a node.\n'
       state_mark_recovered "$SCENARIO" "$NODE"
       exit 0
@@ -81,7 +88,7 @@ while true; do
     exit 1
   fi
   if ((SECONDS >= deadline)); then
-    printf 'NOT FIXED: not every web pod is ready.\n'
+    printf 'NOT FIXED: web does not have its two replicas ready.\n'
     exit 1
   fi
   sleep 3

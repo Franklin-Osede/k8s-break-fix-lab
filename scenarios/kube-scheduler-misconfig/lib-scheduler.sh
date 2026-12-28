@@ -2,11 +2,12 @@
 # Sourced after scripts/lib.sh.
 # shellcheck shell=bash
 
-# Returns 0 if the kube-scheduler pod was read and every one is Running and Ready.
+# Returns 0 every kube-scheduler pod is Running and Ready | 1 it is not (or there
+# is none) | 2 could not look: an API error says nothing about the scheduler.
 scheduler_ready() {
   local o
   o="$(kubectl -n kube-system get pods -l component=kube-scheduler \
-    -o jsonpath='{range .items[*]}{.status.phase}|{.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}' 2>/dev/null)" || return 1
+    -o jsonpath='{range .items[*]}{.status.phase}|{.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}' 2>/dev/null)" || return 2
   [[ -n "$o" ]] && ! grep -vqxF 'Running|True' <<<"$o"
 }
 
@@ -53,11 +54,14 @@ YAML
 }
 
 # Waits until the scheduler has been Ready for <stable> seconds and places a new
-# pod. Returns 0 it works | 1 it does not within <timeout> | 2 could not look.
+# pod. Returns 0 it works | 1 it does not within <timeout> | 2 could not look. A
+# failed read is retried until the deadline; if the last one failed too, it is 2.
 wait_for_scheduler() { # <timeout> <stable>
-  local deadline=$((SECONDS + $1)) since="" rc
+  local deadline=$((SECONDS + $1)) since="" rc look
   while true; do
-    if scheduler_ready; then
+    look=0
+    scheduler_ready || look=$?
+    if ((look == 0)); then
       [[ -n "$since" ]] || since=$SECONDS
       if ((SECONDS - since >= $2)); then
         rc=0
@@ -70,6 +74,7 @@ wait_for_scheduler() { # <timeout> <stable>
     fi
     # A stability window in progress may finish after the deadline.
     if ((SECONDS >= deadline)); then
+      ((look != 2)) || return 2
       [[ -n "$since" ]] && ((SECONDS < deadline + $2 + 5)) || return 1
     fi
     sleep 2

@@ -3,7 +3,9 @@
 # Safe to run repeatedly. It restores the original manifest ONLY if the current
 # file is exactly the one inject.sh wrote (same checksum); a manifest changed
 # since (for example, fixed by hand) is left alone. Then it checks that the
-# scheduler works and, only if it does, deletes the namespace it created.
+# scheduler works (Ready, and a new pod gets a node) and, only if it does, deletes
+# the namespace it created. It does not ask for web to be ready: that is
+# verify.sh's question, and another problem of web must not block the cleanup.
 # Exit code: 0 healthy, 1 not healthy, 2 error.
 # Usage: K8S_BREAK_FIX_LAB=1 ./reset.sh [node]   (default: this machine's hostname)
 set -euo pipefail
@@ -12,12 +14,17 @@ SCENARIO="kube-scheduler-misconfig"
 NODE="${1:-$(hostname)}"
 NS="break-fix-app"
 TIMEOUT="${RESET_TIMEOUT:-120}"
+CHECK_TIMEOUT="${VERIFY_TIMEOUT:-120}"
+STABLE="${VERIFY_STABLE:-10}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # shellcheck source=SCRIPTDIR/../../scripts/lib.sh
 source "${SCRIPT_DIR}/../../scripts/lib.sh"
 # shellcheck source=SCRIPTDIR/lib-scheduler.sh
 source "${SCRIPT_DIR}/lib-scheduler.sh"
+
+[[ "$TIMEOUT" =~ ^[0-9]+$ && "$CHECK_TIMEOUT" =~ ^[0-9]+$ && "$STABLE" =~ ^[0-9]+$ ]] ||
+  die "RESET_TIMEOUT, VERIFY_TIMEOUT and VERIFY_STABLE must be whole numbers of seconds."
 
 require_lab_switch
 require_lab_context
@@ -27,6 +34,9 @@ trap 'delete_recorded_probes || true' EXIT
 # without a scheduler. Same steps as Lab 4; every partial state an interrupted
 # inject or reset can leave is handled. Records are removed SHA first, so an
 # interrupted removal leaves only the original copy ("already the original").
+# The checksum is tested again right before the rename, so an edit made
+# meanwhile is kept, and so are the records. (Test and rename are two steps: an
+# edit in that instant would be lost.)
 # Remote exit codes: 0 restored | 10 nothing recorded | 11 file changed since
 # injection | 12 already the original (records removed).
 rc=0
@@ -47,6 +57,7 @@ if [[ -f "$ORIG" && "$actual" == "$(sha256sum "$ORIG" | awk '{print $1}')" ]]; t
 fi
 [[ -f "$ORIG" && -f "$SHA" && "$actual" == "$(cat "$SHA")" ]] || exit 11
 cp -a "$ORIG" "$STAGE"
+[[ "$(sha256sum "$MANIFEST" | awk '{print $1}')" == "$(cat "$SHA")" ]] || { rm -f "$STAGE"; exit 11; }
 mv -fT "$STAGE" "$MANIFEST"
 rm -f "$SHA"
 rm -f "$ORIG"
@@ -64,21 +75,11 @@ case "$rc" in
   *) die "Could not reset ${NODE} (ssh or sudo error, exit ${rc})." ;;
 esac
 
-# 2. The check. With the workload in place verify.sh decides; without it (a
-# second reset, or an interrupted inject) only the scheduler is checked.
+# 2. The check: the scheduler itself, whatever state the workload is in.
 read_scenario_namespace "$NS" "$SCENARIO"
-workload=""
-if [[ "$NS_STATE" == ours ]]; then
-  workload="$(kubectl -n "$NS" get deployment web --ignore-not-found -o name)" ||
-    die "Cannot read the workload in ${NS} (is the API server reachable?); state not changed."
-fi
 log "Checking the scheduler:"
 rc=0
-if [[ -n "$workload" ]]; then
-  verify_without_marking "${SCRIPT_DIR}/verify.sh" "$NODE" || rc=$?
-else
-  wait_for_scheduler "${VERIFY_TIMEOUT:-120}" "${VERIFY_STABLE:-10}" || rc=$?
-fi
+wait_for_scheduler "$CHECK_TIMEOUT" "$STABLE" || rc=$?
 if ((rc != 0)); then
   log "The scheduler is not confirmed healthy (exit ${rc}); everything else is kept so the next reset can check again."
   exit "$rc"
