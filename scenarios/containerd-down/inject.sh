@@ -40,10 +40,9 @@ log "containerd stopped on ${NODE}; waiting up to ${TIMEOUT}s for the node to be
 deadline=$((SECONDS + TIMEOUT))
 while ((SECONDS < deadline)); do
   sleep "$INTERVAL"
-  ready="$(node_ready_status "$NODE" 2>/dev/null || true)"
   # NotReady alone could have another cause: containerd must (still) be stopped.
-  if [[ -n "$ready" && "$ready" != "True" ]] &&
-    [[ "$(lab_ssh "$NODE" 'systemctl is-active containerd || true' 2>/dev/null || true)" == inactive ]]; then
+  # A failed read of either is no evidence.
+  if ready="$(node_not_ready_status "$NODE")" && service_is_inactive "$NODE" containerd; then
     state_write "$SCENARIO" "$NODE" active
     log "Injection complete on ${NODE} (Ready: ${ready})."
     exit 0

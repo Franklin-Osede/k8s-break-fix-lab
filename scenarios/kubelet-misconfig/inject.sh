@@ -81,7 +81,10 @@ fi
 # node still looked healthy.)
 config_is_injected() {
   lab_ssh "$NODE" 'sudo -n bash -s' <<'CHECK'
-[[ "$(sha256sum /var/lib/kubelet/config.yaml | awk '{print $1}')" == "$(cat /var/lib/k8s-break-fix/kubelet-misconfig/injected.sha256)" ]]
+set -euo pipefail
+live="$(sha256sum /var/lib/kubelet/config.yaml | awk '{print $1}')"
+recorded="$(cat /var/lib/k8s-break-fix/kubelet-misconfig/injected.sha256)"
+[[ -n "$live" && "$live" == "$recorded" ]]
 CHECK
 }
 log "Config changed on ${NODE}; waiting up to ${TIMEOUT}s for the node to become NotReady."
@@ -89,12 +92,11 @@ deadline=$((SECONDS + TIMEOUT))
 while ((SECONDS < deadline)); do
   sleep "$INTERVAL"
   kubelet_state="$(lab_ssh "$NODE" 'systemctl is-active kubelet' 2>/dev/null || true)"
-  ready="$(node_ready_status "$NODE" 2>/dev/null || true)"
   # NotReady alone could have another cause: the config must (still) be the
-  # injected one.
-  if [[ -n "$ready" && "$ready" != "True" ]] && config_is_injected; then
+  # injected one. A failed read of either is no evidence.
+  if ready="$(node_not_ready_status "$NODE")" && config_is_injected; then
     state_write "$SCENARIO" "$NODE" active
-    log "Injection complete on ${NODE} (kubelet: ${kubelet_state:-unknown}, Ready: ${ready:-unknown})."
+    log "Injection complete on ${NODE} (kubelet: ${kubelet_state:-unknown}, Ready: ${ready})."
     exit 0
   fi
 done

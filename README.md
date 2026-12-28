@@ -191,7 +191,7 @@ What the cases protect in every scenario it applies to:
 | Protection | Scenarios |
 | --- | --- |
 | `inject.sh` goes active only on evidence of exactly its own break; an API error, a partial answer or a refusal by 127.0.0.1 is no evidence | all |
-| A successful answer counts only if its command also exits 0. An expected failure (a refusal, a timeout) counts only with its specific message. For `nslookup`, only the printed address counts: busybox can exit non-zero after resolving | all with a traffic or API check |
+| A successful answer counts only if its command also exits 0. An expected failure (a refusal, a timeout) counts only with its specific message and a failed command. For `nslookup`, only the printed address counts: busybox can exit non-zero after resolving | all with a traffic or API check |
 | A change somebody makes meanwhile is kept: patches test the value they read, and a rejected patch stops the script | coredns-broken, service-\*, readiness-probe-failing, kube-proxy-broken, kube-scheduler-misconfig |
 | The shared namespace is deleted only if its UID is the one recorded at creation. If that record is missing, unreadable or different, reset deletes nothing and prints the command to do it by hand | the six client/web scenarios, kube-scheduler-misconfig |
 | `verify.sh` says recovered only in the namespace with the recorded UID, checked before and after looking | the six client/web scenarios except cni-cross-node, kube-scheduler-misconfig |
@@ -205,6 +205,7 @@ What they protect in one scenario:
 
 | Scenario | Protection |
 | --- | --- |
+| kubelet-down, kubelet-misconfig, containerd-down | `inject.sh` takes only `False` or `Unknown`, read without errors, as NotReady; an ssh failure is never "the service is stopped" |
 | kubelet-down, containerd-down | `reset.sh` starts the service only while the injection is pending |
 | containerd-down, cni-cross-node | Test pods are recorded: those left by a failed cleanup are deleted later, other pods never |
 | kubelet-misconfig, containerd-down | The drill accepts only journal lines written after the injection |

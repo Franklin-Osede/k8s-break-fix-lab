@@ -57,6 +57,9 @@ Environment switches:
                         Ready only while it is / or /index.html (Lab 9)
   MOCK_WEB_STARTING=1   after the probe change the old web pod is still listed and
                         the new one is Pending (Lab 9, Recreate rollout)
+  MOCK_NOT_READY=x      what a broken node reports (default: Unknown in Labs 1 and 3,
+                        False in Lab 2)
+  MOCK_NOT_READY_RC=n   that status is printed, but kubectl exits n
   MOCK_NO_PROBE=1       Deployment web has no readiness probe (and is Ready)
   API_DEPLOY=down       calls on Deployment web fail
   svc-selector          app selector of Service web (default web; Lab 6)
@@ -198,9 +201,11 @@ if a[:2] == ["get", "node"] and "Ready" in j:
     if "MOCK_NODE_READY" in os.environ:
         out(os.environ["MOCK_NODE_READY"])
     if os.path.exists(os.path.join(S, "service-stopped")):
-        out("Unknown")
+        out(os.environ.get("MOCK_NOT_READY", "Unknown"), int(os.environ.get("MOCK_NOT_READY_RC", 0)))
     kcfg = os.path.join(S, "root/var/lib/kubelet/config.yaml")
-    out("False" if os.path.exists(kcfg) and re.search(r"clientCAFile: \S+x\n", open(kcfg).read()) else "True")
+    if os.path.exists(kcfg) and re.search(r"clientCAFile: \S+x\n", open(kcfg).read()):
+        out(os.environ.get("MOCK_NOT_READY", "False"), int(os.environ.get("MOCK_NOT_READY_RC", 0)))
+    out("True")
 if a[:2] == ["get", "node"]:
     out("node/" + a[2] + "\n")
 

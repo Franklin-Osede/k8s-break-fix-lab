@@ -13,6 +13,7 @@
 #                       says inactive, unless MOCK_SERVICE_RESTARTED=1)
 # service-started       marker: a remote command asked to start a service
 # MOCK_KUBELET=<state>  what "systemctl is-active kubelet" prints (default active)
+# MOCK_IS_ACTIVE_RC=<n>  that state (or "inactive") is printed, but ssh exits <n>
 # MOCK_CONTAINERD=<state>, MOCK_CRI=<cri-ok|cri-down>  Lab 3 verify's node check
 # MOCK_APISERVER_LOG=<text>  the newest kube-apiserver log (Lab 4 inject evidence)
 # MOCK_SCHEDULER_LOG=<text>  the newest kube-scheduler log (Lab 11 inject evidence)
@@ -128,7 +129,7 @@ case "$cmd" in
   "sudo -n iptables "*) shift $(($# - 1)); exec iptables ${cmd#sudo -n iptables } ;;
   "sudo iptables -D "*) exec iptables ${cmd#sudo iptables } ;;
   *"systemctl is-active"*)
-    if [[ -e "$MOCK_STATE/service-stopped" && -z "${MOCK_SERVICE_RESTARTED:-}" ]]; then echo inactive; exit 0; fi
+    if [[ -e "$MOCK_STATE/service-stopped" && -z "${MOCK_SERVICE_RESTARTED:-}" ]]; then echo inactive; exit "${MOCK_IS_ACTIVE_RC:-0}"; fi
     echo "${MOCK_KUBELET:-active}" ;;
   *) exit 0 ;;
 esac

@@ -419,6 +419,24 @@ node_ready_status() {
   kubectl get node "$1" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}'
 }
 
+# Evidence for the injects of the node scenarios. Prints the status and returns 0
+# only if it was read successfully and is False or Unknown: a failed read, or any
+# other text, is never "NotReady".
+node_not_ready_status() {
+  local status
+  status="$(node_ready_status "$1" 2>/dev/null)" || return 1
+  [[ "$status" == False || "$status" == Unknown ]] && printf '%s' "$status"
+}
+
+# Returns 0 only if ssh worked and service <name> is inactive on <node>. The
+# remote "|| true" hides only the exit code of systemctl (3 for an inactive
+# service), so any other exit code is ssh itself failing.
+service_is_inactive() { # <node> <service>
+  local state
+  state="$(lab_ssh "$1" "systemctl is-active $2 || true" 2>/dev/null)" || return 1
+  [[ "$state" == inactive ]]
+}
+
 # Only inject into a healthy node, so the scenario starts from a known state.
 require_node_ready() {
   local node="$1" status
