@@ -157,9 +157,7 @@ kubectl -n "$NS" patch deployment web --type json \
 # readiness-probe-failing-20261227T115938Z), and a kubectl exec or API error is
 # never evidence.
 client_refused() {
-  local o
-  o="$(kubectl -n "$NS" exec client -- wget -qO- -T 3 "http://web/" 2>&1 || true)"
-  grep -qF "can't connect to remote host (${cluster_ip}): Connection refused" <<<"$o"
+  client_error_is "$NS" web "wget: can't connect to remote host (${cluster_ip}): Connection refused"
 }
 
 # Returns 0 once the rollout has settled in the broken state: the ONLY web pod
@@ -179,17 +177,21 @@ broken_pod_settled() {
 # nginx page and answers the probe path with 404. An app that does not answer
 # is not Ready either, but it is a different problem.
 app_ok_probe_404() {
-  local ip o
+  local ip o rc=0
   ip="$(kubectl -n "$NS" get pods -l app=web -o jsonpath='{.items[0].status.podIP}' 2>/dev/null)" || return 1
   [[ -n "$ip" ]] || return 1
   page_ok "$ip" || return 1
-  o="$(kubectl -n "$NS" exec client -- wget -qO- -T 3 "http://${ip}${BROKEN_PATH}" 2>&1 || true)"
-  grep -qE 'server returned error: HTTP/1\.[01] 404' <<<"$o"
+  o="$(kubectl -n "$NS" exec client -- wget -qO- -T 3 "http://${ip}${BROKEN_PATH}" 2>&1)" || rc=$?
+  # wget must have failed, and with a 404.
+  ((rc != 0)) && grep -qE 'server returned error: HTTP/1\.[01] 404' <<<"$o"
 }
 
-# Returns 0 if the probe path of that same Deployment is exactly the injected one.
+# Returns 0 if the probe path of that same Deployment is exactly the injected
+# one. The text counts only if kubectl succeeded.
 path_is_broken() {
-  [[ "$(kubectl -n "$NS" get deployment web -o jsonpath='{.metadata.uid}|{.spec.template.spec.containers[0].readinessProbe.httpGet.path}' 2>/dev/null || true)" == "${web_uid}|${BROKEN_PATH}" ]]
+  local o
+  o="$(kubectl -n "$NS" get deployment web -o jsonpath='{.metadata.uid}|{.spec.template.spec.containers[0].readinessProbe.httpGet.path}' 2>/dev/null)" || return 1
+  [[ "$o" == "${web_uid}|${BROKEN_PATH}" ]]
 }
 
 # 4. Only mark the scenario active once the broken pod runs, alone and not

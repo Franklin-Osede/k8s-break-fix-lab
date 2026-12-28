@@ -37,14 +37,17 @@ trap 'delete_recorded_probes || true' EXIT
 # The checksum is tested again right before the rename, so an edit made
 # meanwhile is kept, and so are the records. (Test and rename are two steps: an
 # edit in that instant would be lost.)
+# With exit 11 it prints the checksum of the manifest it left alone.
 # Remote exit codes: 0 restored | 10 nothing recorded | 11 file changed since
 # injection | 12 already the original (records removed).
 rc=0
-lab_on_node "$NODE" 'sudo -n bash -s' <<'REMOTE' || rc=$?
+seen="$(
+  lab_on_node "$NODE" 'sudo -n bash -s' <<'REMOTE'
 set -euo pipefail
 MANIFEST=/etc/kubernetes/manifests/kube-scheduler.yaml
 DIR=/var/lib/k8s-break-fix/kube-scheduler-misconfig
 ORIG="$DIR/kube-scheduler.yaml.orig"
+changed() { sha256sum "$MANIFEST" | awk '{print $1}'; exit 11; }
 SHA="$DIR/injected.sha256"
 STAGE="$DIR/kube-scheduler.yaml.restore"
 rm -f "$DIR/kube-scheduler.yaml.k8s-break-fix-new" "$ORIG.tmp" "$SHA.tmp" "$STAGE"
@@ -55,13 +58,14 @@ if [[ -f "$ORIG" && "$actual" == "$(sha256sum "$ORIG" | awk '{print $1}')" ]]; t
   rm -f "$ORIG"
   exit 12
 fi
-[[ -f "$ORIG" && -f "$SHA" && "$actual" == "$(cat "$SHA")" ]] || exit 11
+[[ -f "$ORIG" && -f "$SHA" && "$actual" == "$(cat "$SHA")" ]] || changed
 cp -a "$ORIG" "$STAGE"
-[[ "$(sha256sum "$MANIFEST" | awk '{print $1}')" == "$(cat "$SHA")" ]] || { rm -f "$STAGE"; exit 11; }
+[[ "$(sha256sum "$MANIFEST" | awk '{print $1}')" == "$(cat "$SHA")" ]] || { rm -f "$STAGE"; changed; }
 mv -fT "$STAGE" "$MANIFEST"
 rm -f "$SHA"
 rm -f "$ORIG"
 REMOTE
+)" || rc=$?
 
 changed=0
 case "$rc" in
@@ -87,13 +91,23 @@ fi
 
 # 3. The cleanup. A manifest fixed by hand works, so the saved original is no
 # longer needed; left behind, it would block every later inject.
+# The checksum taken BEFORE the health check is tested again now: a manifest
+# changed meanwhile was never proven to work, so its records must stay.
 if ((changed == 1)); then
-  lab_on_node "$NODE" 'sudo -n bash -s' <<'REMOTE' || die "Could not remove the injection records on ${NODE}."
+  [[ "$seen" =~ ^[0-9a-f]{64}$ ]] || die "Could not read the checksum of the changed manifest on ${NODE}; injection records kept."
+  rc=0
+  lab_on_node "$NODE" 'sudo -n bash -s' <<REMOTE || rc=$?
 set -euo pipefail
 DIR=/var/lib/k8s-break-fix/kube-scheduler-misconfig
-rm -f "$DIR/injected.sha256"
-rm -f "$DIR/kube-scheduler.yaml.orig"
+[[ "\$(sha256sum /etc/kubernetes/manifests/kube-scheduler.yaml | awk '{print \$1}')" == "${seen}" ]] || exit 7
+rm -f "\$DIR/injected.sha256"
+rm -f "\$DIR/kube-scheduler.yaml.orig"
 REMOTE
+  if ((rc == 7)); then
+    log "WARNING: the manifest on ${NODE} changed again during the check; everything is kept so the next reset can check again."
+    exit 1
+  fi
+  ((rc == 0)) || die "Could not remove the injection records on ${NODE} (exit ${rc})."
   log "The changed manifest works: kept as it is, injection records removed."
 fi
 if [[ "$NS_STATE" == ours ]]; then

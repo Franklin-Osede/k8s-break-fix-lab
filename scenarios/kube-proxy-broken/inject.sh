@@ -154,7 +154,7 @@ pod_ok() {
   grep -q 'Welcome to nginx' <<<"$page"
 }
 times_out() { # <host>
-  grep -qx 'wget: download timed out' <<<"$(kubectl -n "$NS" exec client -- wget -qO- -T 3 "http://$1/" 2>&1 || true)"
+  client_error_is "$NS" "$1" "wget: download timed out"
 }
 # Returns 0 if the DaemonSet still has exactly our affinity and mark, and its
 # spec has not changed since the patch.

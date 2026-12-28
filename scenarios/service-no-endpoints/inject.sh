@@ -130,9 +130,12 @@ kubectl -n "$NS" patch service web --type json \
   -p "[{\"op\":\"test\",\"path\":\"/metadata/uid\",\"value\":\"${web_uid}\"},{\"op\":\"test\",\"path\":\"/metadata/resourceVersion\",\"value\":\"${svc%%|*}\"},{\"op\":\"test\",\"path\":\"/spec/selector\",\"value\":{\"app\":\"web\"}},{\"op\":\"replace\",\"path\":\"/spec/selector\",\"value\":${BROKEN_SELECTOR}}]" >/dev/null ||
   fail "Could not patch the web Service (did it change since it was read?)."
 
-# Returns 0 if the selector of that same Service is exactly the injected one.
+# Returns 0 if the selector of that same Service is exactly the injected one. The
+# text counts only if kubectl succeeded.
 selector_is_broken() {
-  [[ "$(kubectl -n "$NS" get service web -o jsonpath='{.metadata.uid}|{.spec.selector}' 2>/dev/null || true)" == "${web_uid}|${BROKEN_SELECTOR}" ]]
+  local o
+  o="$(kubectl -n "$NS" get service web -o jsonpath='{.metadata.uid}|{.spec.selector}' 2>/dev/null)" || return 1
+  [[ "$o" == "${web_uid}|${BROKEN_SELECTOR}" ]]
 }
 
 # Returns 0 if the EndpointSlices of web were read and none has a ready endpoint.

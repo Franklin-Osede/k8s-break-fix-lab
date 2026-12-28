@@ -83,6 +83,13 @@ Environment switches:
                         Service web by another one with the same spec
   MOCK_NS_SWAPPED=1     the namespace is replaced (another UID) right after the first
                         read of its UID and label
+  MOCK_EVIDENCE_RC=1    reading the UID and spec of Deployment or Service web (the
+                        evidence of an inject) prints the right values, then exits 1
+  MOCK_WGET_ERROR_OK=x  wget commands in the client that contain x print their
+                        error, but exit 0
+  MOCK_BREAK_MANIFEST=<file>  somebody breaks that control-plane manifest right after
+                        the last call of a health check that passed (Lab 4: listing
+                        the nodes; Lab 11: deleting the test pod)
   API_PROXY_PODS=down   listing the kube-proxy pods fails
   MOCK_WEB_UNREADY=1    no web pod is ready, for a reason of its own
   MOCK_WEB_DRIFT=x      Deployment web changes when verify creates its test pod (Lab 11):
@@ -126,6 +133,11 @@ if os.path.exists(APISRV) and "- --etcd-server=" in open(APISRV).read():
     refused()
 if os.environ.get("API") == "down":
     refused()
+if os.environ.get("MOCK_BREAK_MANIFEST") and ("get nodes --request-timeout" in j or a[:2] == ["delete", "pod"]):
+    text = open(os.environ["MOCK_BREAK_MANIFEST"]).read()
+    text = text.replace("- --etcd-servers=", "- --etcd-server=")
+    text = re.sub(r"(- --kubeconfig=.*/)scheduler\.conf", r"\1kube-scheduler.conf", text)
+    open(os.environ["MOCK_BREAK_MANIFEST"], "w").write(text)
 if "--raw=/readyz" in j:
     out("ok", 1 if os.environ.get("MOCK_READYZ_FAIL") else 0)
 if os.environ.get("API_NS") == "down" and "namespace" in j and "break-fix-app" in j and "create configmap" not in j:
@@ -201,6 +213,7 @@ web_up = replicas if sched_ok or os.environ.get("MOCK_WEB_PLACED") else 1
 DRIFT = os.path.join(S, "web-drift")
 WUID = os.path.join(S, "web-uid")
 web_uid = open(WUID).read() if os.path.exists(WUID) else "uid-web-0"
+EVIDENCE_RC = int(os.environ.get("MOCK_EVIDENCE_RC", 0)) if "metadata.uid" in j else 0
 SUID = os.path.join(S, "svc-uid")
 svc_uid = open(SUID).read() if os.path.exists(SUID) else "uid-svc-0"
 if "patch" in j and os.environ.get("MOCK_WEB_REPLACED"):
@@ -357,6 +370,12 @@ broken = (probe_path == "/healthz" or target not in ("80", os.environ.get("MOCK_
 if "exec client" in j and broken and os.environ.get("MOCK_EXEC_DOWN_AFTER_BREAK"):
     sys.stderr.write("error: unable to upgrade connection: The connection to the server was refused\n")
     sys.exit(1)
+if "exec client" in j and "wget" in j and os.environ.get("MOCK_WGET_ERROR_OK", "\0") in j:
+    def exit_ok(_rc=0):
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(0)
+    sys.exit = exit_ok
 if "exec client" in j:
     if "nslookup" in j and not dns_ok:
         sys.stderr.write("nslookup: write to '10.96.0.10': Connection refused\n;; connection timed out; no servers could be reached\n")
@@ -499,13 +518,13 @@ if "patch service web" in j:  # merge or strategic
     open(SEL, "w").write(json.loads(a[a.index("-p") + 1])["spec"]["selector"]["app"])
     out("service/web patched\n")
 if "get service web" in j and ".spec.selector" in j:
-    out(("1|" if "resourceVersion" in j else svc_uid + "|" if "metadata.uid" in j else "") + '{"app":"%s"}' % selector)
+    out(("1|" if "resourceVersion" in j else svc_uid + "|" if "metadata.uid" in j else "") + '{"app":"%s"}' % selector, EVIDENCE_RC)
 if "get service/web" in j and "go-template" in j:
     out("app=%s\n" % selector)
 if "get deployment/web" in j and "go-template" in j:
     out("app=web\n")
 if "get service web" in j and "targetPort" in j:
-    out(("1|" if "resourceVersion" in j else svc_uid + "|" if "metadata.uid" in j else "") + target)
+    out(("1|" if "resourceVersion" in j else svc_uid + "|" if "metadata.uid" in j else "") + target, EVIDENCE_RC)
 # DaemonSet kube-proxy (Lab 10)
 if os.environ.get("API_DS") == "down" and "daemonset kube-proxy" in j:
     refused()
@@ -602,7 +621,7 @@ if "patch deployment web" in j and "--type json" in j:
             open(PROBE, "w").write(str(op["value"]))
     out("deployment.apps/web patched\n")
 if "get deployment web" in j and "readinessProbe.httpGet.path" in j:
-    out((web_uid + "|" if "metadata.uid" in j else "") + probe_path)
+    out((web_uid + "|" if "metadata.uid" in j else "") + probe_path, EVIDENCE_RC)
 if "get deployment web" in j and "readinessProbe}" in j:
     out("" if no_probe else json.dumps({"httpGet": {"path": probe_path, "port": 80}, "periodSeconds": 2}))
 if "get deployment web" in j and "{.metadata.uid}|{.spec.replicas}" in j:
