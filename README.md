@@ -148,17 +148,17 @@ Kubernetes v1.37.2, containerd 2.2.1, Flannel):
 
 | Scenario | Self-test | Run |
 | --- | --- | --- |
-| kubelet-down | PASS, 14/14 stages, ~1m50s | 2026-12-28, `c4bd48b` |
-| kubelet-misconfig | PASS, 14/14 stages, ~3m45s | 2026-12-28, `c4bd48b` |
-| containerd-down | PASS, 14/14 stages, ~1m40s | 2026-12-28, `c4bd48b` |
-| kube-apiserver-misconfig | PASS, 14/14 stages, ~3m15s | 2026-12-28, `c4bd48b` |
-| cni-cross-node | PASS, 14/14 stages, ~1m40s | 2026-12-28, `c4bd48b` |
-| service-no-endpoints | PASS, 14/14 stages, ~1m | 2026-12-28, `c4bd48b` |
-| coredns-broken | PASS, 14/14 stages, ~1m20s | 2026-12-28, `c4bd48b` |
-| service-wrong-targetport | PASS, 14/14 stages, ~50s | 2026-12-28, `c4bd48b` |
-| readiness-probe-failing | PASS, 14/14 stages, ~1m10s | 2026-12-28, `c4bd48b` |
-| kube-proxy-broken | PASS, 14/14 stages, ~1m30s | 2026-12-28, `c4bd48b` |
-| kube-scheduler-misconfig | PASS, 14/14 stages, ~2m35s | 2026-12-28, `c7c7171` |
+| kubelet-down | PASS, 14/14 stages, ~1m50s | 2026-12-28, `93269b0` |
+| kubelet-misconfig | PASS, 14/14 stages, ~3m45s | 2026-12-28, `93269b0` |
+| containerd-down | PASS, 14/14 stages, ~1m40s | 2026-12-28, `93269b0` |
+| kube-apiserver-misconfig | PASS, 14/14 stages, ~3m15s | 2026-12-28, `93269b0` |
+| cni-cross-node | PASS, 14/14 stages, ~1m40s | 2026-12-28, `93269b0` |
+| service-no-endpoints | PASS, 14/14 stages, ~50s | 2026-12-28, `93269b0` |
+| coredns-broken | PASS, 14/14 stages, ~1m30s | 2026-12-28, `93269b0` |
+| service-wrong-targetport | PASS, 14/14 stages, ~50s | 2026-12-28, `93269b0` |
+| readiness-probe-failing | PASS, 14/14 stages, ~1m | 2026-12-28, `93269b0` |
+| kube-proxy-broken | PASS, 14/14 stages, ~1m25s | 2026-12-28, `93269b0` |
+| kube-scheduler-misconfig | PASS, 14/14 stages, ~2m50s | 2026-12-28, `93269b0` |
 
 `drill.sh` contains the solution, so do not read it before practising a scenario. Only
 scenarios with a `drill.sh` and `verify.sh --once` can be self-tested; the others are
