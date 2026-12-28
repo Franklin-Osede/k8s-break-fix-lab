@@ -3,8 +3,13 @@
 # scripts/selftest.sh ON the control-plane node. Same commands and order as the
 # video (kubectl instead of the k alias). In the video the fix is `sudo vim` on
 # the manifest; here it is the equivalent sed.
-# UNVERIFIED until the first real run: the exact wording of the scheduler's
-# error and the STATUS column of its pod (CrashLoopBackOff or Error).
+# Checked on the real cluster (2026-12-28, run
+# kube-scheduler-misconfig-20261228T110559Z, v1.37.2):
+#   describe pod        Events: <none>
+#   get pods (system)   kube-scheduler-controlplane 0/1 Error right after inject
+#                       (UNVERIFIED: CrashLoopBackOff some time later)
+#   logs                "command failed" err="stat /etc/kubernetes/kube-scheduler.conf: no such file or directory"
+#   manifest            16:    - --kubeconfig=/etc/kubernetes/kube-scheduler.conf
 # Usage: drill.sh <symptom|diagnose|fix|clean>   (no node: control-plane scenario)
 # Functions are called indirectly by drill_main and check.
 # shellcheck disable=SC2329

@@ -61,6 +61,10 @@ web_ready() {
   IFS=/ read -r want updated ready gen seen <<<"$o"
   [[ "$want" =~ ^[0-9]+$ ]] && ((want >= 2)) && [[ "$updated" == "$want" && "$ready" == "$want" && "$gen" == "$seen" ]]
 }
+not_ready() {
+  printf 'NOT FIXED: web does not have its two replicas ready.\n'
+  exit 1
+}
 cannot_look() {
   printf 'ERROR: %s\n' "$1" >&2
   exit 2
@@ -78,8 +82,16 @@ while true; do
     wait_for_scheduler "$left" "$STABLE" || rc=$?
     ((rc != 2)) || cannot_look "could not read the scheduler, or create, read or delete the test pod."
     if ((rc == 0)); then
-      # Still the same namespace after all that waiting?
+      # All that took a while: is it still our namespace, and web still complete?
+      # If not, look again until the same deadline.
       require_own_namespace
+      web_ready || rc=$?
+      ((rc != 2)) || cannot_look "cannot read the web Deployment."
+      if ((rc != 0)); then
+        ((SECONDS < deadline)) || not_ready
+        sleep 3
+        continue
+      fi
       printf 'RECOVERED: every web pod is ready, and a new pod gets a node.\n'
       state_mark_recovered "$SCENARIO" "$NODE"
       exit 0
@@ -87,9 +99,6 @@ while true; do
     printf 'NOT FIXED: every web pod is ready, but a new pod would stay Pending.\n'
     exit 1
   fi
-  if ((SECONDS >= deadline)); then
-    printf 'NOT FIXED: web does not have its two replicas ready.\n'
-    exit 1
-  fi
+  ((SECONDS < deadline)) || not_ready
   sleep 3
 done
