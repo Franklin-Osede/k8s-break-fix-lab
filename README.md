@@ -11,6 +11,10 @@ practice.
 > **Warning:** this lab deliberately breaks clusters. Use it **only** on disposable local
 > training clusters. Never point it at a shared, staging or production cluster.
 
+Labs 1–11 have real cluster results below. [Labs 12–21](practice/README.md)
+are timed, manual CKA exercises with independent checks. Their live validation is
+PENDING. Start with [Lab 12, RBAC](practice/12-rbac.md).
+
 ## Prerequisites
 
 - A kubeadm cluster with at least one worker node that you can reach by `ssh <node-name>`
