@@ -158,6 +158,7 @@ Kubernetes v1.37.2, containerd 2.2.1, Flannel):
 | service-wrong-targetport | PASS, 14/14 stages, ~50s | 2026-12-28, `c4bd48b` |
 | readiness-probe-failing | PASS, 14/14 stages, ~1m10s | 2026-12-28, `c4bd48b` |
 | kube-proxy-broken | PASS, 14/14 stages, ~1m30s | 2026-12-28, `c4bd48b` |
+| kube-scheduler-misconfig | PASS, 14/14 stages, ~2m35s | 2026-12-28, `c7c7171` |
 
 `drill.sh` contains the solution, so do not read it before practising a scenario. Only
 scenarios with a `drill.sh` and `verify.sh --once` can be self-tested; the others are
