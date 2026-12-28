@@ -9,7 +9,8 @@
 # went unnoticed (review of ec82645).
 source "$(dirname "$0")/_lib.sh"
 lab="$R/scenarios/service-no-endpoints"; dir="$HOME/.k8s-break-fix"; rec="$dir/namespace-uid"
-snapshot() { (cd "$dir" && find . -name 'namespace-*' | sort | while read -r f; do echo "$f"; cat "$f" 2>/dev/null || true; done); }
+# Checksums, not contents: $(...) drops NUL bytes and final newlines.
+snapshot() { (cd "$dir" && find . -name 'namespace-*' | sort | while read -r f; do echo "$f"; sha256sum "$f" 2>/dev/null || true; done); }
 stops() { # <label>
   local n rc out before
   before="$(snapshot)"
