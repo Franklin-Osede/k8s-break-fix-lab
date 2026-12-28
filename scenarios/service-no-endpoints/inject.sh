@@ -44,7 +44,9 @@ fail() {
 # 1. The workload: same shape as the other scenarios of this family.
 # The namespace first, exclusively: never adopt one that already exists.
 create_owned_namespace "$NS" "$SCENARIO" || fail "Could not create namespace ${NS} (it may already exist)."
-kubectl apply -f - >/dev/null <<YAML || fail "Could not create the workload."
+# "create", not "apply": an object that somebody else made is never adopted.
+created="$(
+  kubectl create -f - -o jsonpath='{.kind}|{.metadata.uid}{"\n"}' <<YAML
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -95,6 +97,8 @@ spec:
     image: busybox:1.36
     command: ["sh", "-c", "while true; do sleep 3600; done"]
 YAML
+)" || fail "Could not create the workload."
+web_uid="$(created_uid Service <<<"$created")" || fail "The web Service was created without a valid UID."
 
 log "Waiting up to ${TIMEOUT}s for the workload to start (web on ${OTHER}, client on ${NODE})."
 kubectl -n "$NS" rollout status deployment/web --timeout="${TIMEOUT}s" >/dev/null 2>&1 ||
@@ -117,17 +121,18 @@ log "Baseline OK: client on ${NODE} reaches http://web (pod on ${OTHER})."
 
 # 3. The break: point the Service selector at a label no pod has. Read and
 #    patch are tied together (resourceVersion and the original selector), so a
-#    change made in between makes the API reject the patch.
+#    change made in between makes the API reject the patch. The UID ties both to
+#    the Service created above.
 svc="$(kubectl -n "$NS" get service web -o jsonpath='{.metadata.resourceVersion}|{.spec.selector}')" ||
   fail "Could not read the web Service."
 [[ "${svc#*|}" == '{"app":"web"}' ]] || fail "The web Service selector is not the original one (${svc#*|})."
 kubectl -n "$NS" patch service web --type json \
-  -p "[{\"op\":\"test\",\"path\":\"/metadata/resourceVersion\",\"value\":\"${svc%%|*}\"},{\"op\":\"test\",\"path\":\"/spec/selector\",\"value\":{\"app\":\"web\"}},{\"op\":\"replace\",\"path\":\"/spec/selector\",\"value\":${BROKEN_SELECTOR}}]" >/dev/null ||
+  -p "[{\"op\":\"test\",\"path\":\"/metadata/uid\",\"value\":\"${web_uid}\"},{\"op\":\"test\",\"path\":\"/metadata/resourceVersion\",\"value\":\"${svc%%|*}\"},{\"op\":\"test\",\"path\":\"/spec/selector\",\"value\":{\"app\":\"web\"}},{\"op\":\"replace\",\"path\":\"/spec/selector\",\"value\":${BROKEN_SELECTOR}}]" >/dev/null ||
   fail "Could not patch the web Service (did it change since it was read?)."
 
-# Returns 0 if the selector is exactly the injected one.
+# Returns 0 if the selector of that same Service is exactly the injected one.
 selector_is_broken() {
-  [[ "$(kubectl -n "$NS" get service web -o jsonpath='{.spec.selector}' 2>/dev/null || true)" == "$BROKEN_SELECTOR" ]]
+  [[ "$(kubectl -n "$NS" get service web -o jsonpath='{.metadata.uid}|{.spec.selector}' 2>/dev/null || true)" == "${web_uid}|${BROKEN_SELECTOR}" ]]
 }
 
 # Returns 0 if the EndpointSlices of web were read and none has a ready endpoint.

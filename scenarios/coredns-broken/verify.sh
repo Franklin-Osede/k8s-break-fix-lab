@@ -33,11 +33,7 @@ require_lab_context
 # the cluster (reset.sh and selftest.sh already hold the lock).
 lab_lock
 
-owner="$(kubectl get namespace "$NS" -o jsonpath='{.metadata.labels.k8s-break-fix-lab/scenario}' 2>/dev/null || true)"
-if [[ "$owner" != "$SCENARIO" ]]; then
-  printf 'ERROR: the namespace %s of this scenario was not found. Run ./inject.sh first.\n' "$NS" >&2
-  exit 2
-fi
+require_scenario_namespace "$NS" "$SCENARIO"
 kubectl -n "$NS" get pod client >/dev/null 2>&1 || {
   printf 'ERROR: pod/client is missing from %s. Run ./reset.sh, then ./inject.sh.\n' "$NS" >&2
   exit 2
@@ -66,6 +62,8 @@ while true; do
   if [[ "$resolves" == ok && "$reach" == ok && "$available" -gt 0 ]]; then
     passes=$((passes + 1))
     if ((passes >= need)); then
+      # Still the same namespace after all that waiting?
+      require_scenario_namespace "$NS" "$SCENARIO"
       printf 'RECOVERED: %s resolves, client reaches http://web, CoreDNS has %s available replica(s).\n' "$FQDN" "$available"
       state_mark_recovered "$SCENARIO" "$NODE"
       exit 0

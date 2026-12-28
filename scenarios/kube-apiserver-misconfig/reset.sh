@@ -3,11 +3,13 @@
 # Safe to run repeatedly. It restores the original manifest ONLY if the current
 # file is exactly the one inject.sh wrote (same checksum). If the file has
 # changed since (for example, you already fixed it by hand), it is left alone
-# and a warning is printed.
+# and a warning is printed; once the API server is proven healthy with it, only
+# the injection records are removed (they would block every later inject).
 # Exit code: that of verify.sh (0 healthy, 1 not healthy, 2 error).
 # Usage: K8S_BREAK_FIX_LAB=1 ./reset.sh [node]   (default: this machine's hostname)
 set -euo pipefail
 
+SCENARIO="kube-apiserver-misconfig"
 NODE="${1:-$(hostname)}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -27,6 +29,9 @@ require_lab_context
 # through a staging file and one rename. Records are removed SHA first, so an
 # interrupted removal leaves only the original copy, handled as "already the
 # original" next time.
+# The checksum is tested again right before the rename, so an edit made
+# meanwhile is kept, and so are the records. (Test and rename are two steps: an
+# edit in that instant would be lost.)
 rc=0
 lab_on_node "$NODE" 'sudo -n bash -s' <<'REMOTE' || rc=$?
 set -euo pipefail
@@ -44,19 +49,38 @@ if [[ -f "$ORIG" && "$actual" == "$(sha256sum "$ORIG" | awk '{print $1}')" ]]; t
 fi
 [[ -f "$ORIG" && -f "$SHA" && "$actual" == "$(cat "$SHA")" ]] || exit 11
 cp -a "$ORIG" "$STAGE"
+[[ "$(sha256sum "$MANIFEST" | awk '{print $1}')" == "$(cat "$SHA")" ]] || { rm -f "$STAGE"; exit 11; }
 mv -fT "$STAGE" "$MANIFEST"
 rm -f "$SHA" "$ORIG"
 REMOTE
 
+changed=0
 case "$rc" in
   0) log "Original kube-apiserver manifest restored on ${NODE}; the kubelet will recreate the pod." ;;
   10) log "Nothing to restore on ${NODE}: no injection recorded there." ;;
-  11) log "WARNING: the manifest on ${NODE} changed since the injection; NOT restored, file left untouched." ;;
+  11)
+    changed=1
+    log "WARNING: the manifest on ${NODE} changed since the injection; NOT restored, file left untouched."
+    ;;
   12) log "The manifest on ${NODE} is already the original; injection records removed." ;;
   *) die "Could not reset ${NODE} (ssh or sudo error, exit ${rc})." ;;
 esac
 
-# verify.sh reports the health, decides the exit code and marks the state as
-# recovered on success. The API server can take a minute or two to come back.
+# verify.sh reports the health and decides the exit code. The API server can take
+# a minute or two to come back. The state is marked below, after the cleanup.
 log "Checking the API server:"
-"${SCRIPT_DIR}/verify.sh" "$NODE"
+rc=0
+verify_without_marking "${SCRIPT_DIR}/verify.sh" "$NODE" || rc=$?
+((rc == 0)) || exit "$rc"
+
+if ((changed == 1)); then
+  lab_on_node "$NODE" 'sudo -n bash -s' <<'REMOTE' || die "Could not remove the injection records on ${NODE}."
+set -euo pipefail
+DIR=/var/lib/k8s-break-fix/kube-apiserver-misconfig
+rm -f "$DIR/injected.sha256"
+rm -f "$DIR/kube-apiserver.yaml.orig"
+REMOTE
+  log "The changed manifest works: kept as it is, injection records removed."
+fi
+state_mark_recovered "$SCENARIO" "$NODE"
+exit 0

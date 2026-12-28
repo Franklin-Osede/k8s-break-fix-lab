@@ -46,7 +46,9 @@ fail() {
 # 1. The workload: same shape as the other scenarios of this family.
 # The namespace first, exclusively: never adopt one that already exists.
 create_owned_namespace "$NS" "$SCENARIO" || fail "Could not create namespace ${NS} (it may already exist)."
-kubectl apply -f - >/dev/null <<YAML || fail "Could not create the workload."
+# "create", not "apply": an object that somebody else made is never adopted.
+created="$(
+  kubectl create -f - -o jsonpath='{.kind}|{.metadata.uid}{"\n"}' <<YAML
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -97,6 +99,8 @@ spec:
     image: busybox:1.36
     command: ["sh", "-c", "while true; do sleep 3600; done"]
 YAML
+)" || fail "Could not create the workload."
+web_uid="$(created_uid Service <<<"$created")" || fail "The web Service was created without a valid UID."
 
 log "Waiting up to ${TIMEOUT}s for the workload to start (web on ${OTHER}, client on ${NODE})."
 kubectl -n "$NS" rollout status deployment/web --timeout="${TIMEOUT}s" >/dev/null 2>&1 ||
@@ -119,17 +123,18 @@ log "Baseline OK: client on ${NODE} reaches http://web (pod on ${OTHER})."
 
 # 3. The break: send the Service's traffic to a port nothing listens on. Read
 #    and patch are tied together (resourceVersion and the original targetPort),
-#    so a change made in between makes the API reject the patch.
+#    so a change made in between makes the API reject the patch. The UID ties
+#    both to the Service created above.
 svc="$(kubectl -n "$NS" get service web -o jsonpath='{.metadata.resourceVersion}|{.spec.ports[0].targetPort}')" ||
   fail "Could not read the web Service."
 [[ "${svc#*|}" == 80 ]] || fail "The web Service targetPort is not the original one (${svc#*|})."
 kubectl -n "$NS" patch service web --type json \
-  -p "[{\"op\":\"test\",\"path\":\"/metadata/resourceVersion\",\"value\":\"${svc%%|*}\"},{\"op\":\"test\",\"path\":\"/spec/ports/0/targetPort\",\"value\":80},{\"op\":\"replace\",\"path\":\"/spec/ports/0/targetPort\",\"value\":${BROKEN_PORT}}]" >/dev/null ||
+  -p "[{\"op\":\"test\",\"path\":\"/metadata/uid\",\"value\":\"${web_uid}\"},{\"op\":\"test\",\"path\":\"/metadata/resourceVersion\",\"value\":\"${svc%%|*}\"},{\"op\":\"test\",\"path\":\"/spec/ports/0/targetPort\",\"value\":80},{\"op\":\"replace\",\"path\":\"/spec/ports/0/targetPort\",\"value\":${BROKEN_PORT}}]" >/dev/null ||
   fail "Could not patch the web Service (did it change since it was read?)."
 
-# Returns 0 if the targetPort is exactly the injected one.
+# Returns 0 if the targetPort of that same Service is exactly the injected one.
 target_is_broken() {
-  [[ "$(kubectl -n "$NS" get service web -o jsonpath='{.spec.ports[0].targetPort}' 2>/dev/null || true)" == "$BROKEN_PORT" ]]
+  [[ "$(kubectl -n "$NS" get service web -o jsonpath='{.metadata.uid}|{.spec.ports[0].targetPort}' 2>/dev/null || true)" == "${web_uid}|${BROKEN_PORT}" ]]
 }
 
 # Returns 0 if web has a ready endpoint and its EndpointSlice sends traffic to

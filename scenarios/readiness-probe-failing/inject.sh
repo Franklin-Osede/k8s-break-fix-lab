@@ -48,7 +48,9 @@ fail() {
 # 1. The workload: same shape as the other scenarios of this family, plus a
 # readiness probe. The namespace first, exclusively: never adopt one.
 create_owned_namespace "$NS" "$SCENARIO" || fail "Could not create namespace ${NS} (it may already exist)."
-kubectl apply -f - >/dev/null <<YAML || fail "Could not create the workload."
+# "create", not "apply": an object that somebody else made is never adopted.
+created="$(
+  kubectl create -f - -o jsonpath='{.kind}|{.metadata.uid}{"\n"}' <<YAML
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -106,6 +108,8 @@ spec:
     image: busybox:1.36
     command: ["sh", "-c", "while true; do sleep 3600; done"]
 YAML
+)" || fail "Could not create the workload."
+web_uid="$(created_uid Deployment <<<"$created")" || fail "The web Deployment was created without a valid UID."
 
 log "Waiting up to ${TIMEOUT}s for the workload to start (web on ${OTHER}, client on ${NODE})."
 kubectl -n "$NS" rollout status deployment/web --timeout="${TIMEOUT}s" >/dev/null 2>&1 ||
@@ -140,11 +144,12 @@ cluster_ip="$(kubectl -n "$NS" get service web -o jsonpath='{.spec.clusterIP}')"
   fail "Could not read the ClusterIP of Service web."
 
 # 3. The break: the readiness probe asks for a path nginx does not serve. The
-#    patch tests the original path, so a change made meanwhile is kept. (Not the
+#    patch tests the UID of the Deployment created above and the original path, so
+#    a change made meanwhile is kept. (Not the
 #    resourceVersion: the Deployment's status changes on its own.)
 kubectl -n "$NS" patch deployment web --type json \
-  -p "[{\"op\":\"test\",\"path\":\"/spec/template/spec/containers/0/readinessProbe/httpGet/path\",\"value\":\"/\"},{\"op\":\"replace\",\"path\":\"/spec/template/spec/containers/0/readinessProbe/httpGet/path\",\"value\":\"${BROKEN_PATH}\"}]" >/dev/null ||
-  fail "Could not patch the web Deployment (did its probe change?)."
+  -p "[{\"op\":\"test\",\"path\":\"/metadata/uid\",\"value\":\"${web_uid}\"},{\"op\":\"test\",\"path\":\"/spec/template/spec/containers/0/readinessProbe/httpGet/path\",\"value\":\"/\"},{\"op\":\"replace\",\"path\":\"/spec/template/spec/containers/0/readinessProbe/httpGet/path\",\"value\":\"${BROKEN_PATH}\"}]" >/dev/null ||
+  fail "Could not patch the web Deployment (did its probe change, or was it replaced?)."
 
 # Returns 0 only on positive evidence that the break works: wget ran in the
 # client and the ClusterIP refused the connection (the wording seen on the real
@@ -182,9 +187,9 @@ app_ok_probe_404() {
   grep -qE 'server returned error: HTTP/1\.[01] 404' <<<"$o"
 }
 
-# Returns 0 if the Deployment's probe path is exactly the injected one.
+# Returns 0 if the probe path of that same Deployment is exactly the injected one.
 path_is_broken() {
-  [[ "$(kubectl -n "$NS" get deployment web -o jsonpath='{.spec.template.spec.containers[0].readinessProbe.httpGet.path}' 2>/dev/null || true)" == "$BROKEN_PATH" ]]
+  [[ "$(kubectl -n "$NS" get deployment web -o jsonpath='{.metadata.uid}|{.spec.template.spec.containers[0].readinessProbe.httpGet.path}' 2>/dev/null || true)" == "${web_uid}|${BROKEN_PATH}" ]]
 }
 
 # 4. Only mark the scenario active once the broken pod runs, alone and not

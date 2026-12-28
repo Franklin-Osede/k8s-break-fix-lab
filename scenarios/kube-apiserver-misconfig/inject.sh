@@ -30,38 +30,41 @@ state_write "$SCENARIO" "$NODE" injecting
 
 # On the node, as root, in an order that survives an interruption after any
 # line (reset.sh recovers every partial state):
-#   1. build the broken manifest OUTSIDE /etc/kubernetes/manifests (the
-#      kubelet runs every file in that folder): --etcd-servers renamed to
-#      --etcd-server, a flag that does not exist (the YAML stays valid; the
-#      kube-apiserver binary refuses to start),
+#   1. copy the original manifest, and build the broken one from that copy
+#      OUTSIDE /etc/kubernetes/manifests (the kubelet runs every file in that
+#      folder): --etcd-servers renamed to --etcd-server, a flag that does not
+#      exist (the YAML stays valid; the kube-apiserver binary refuses to start),
 #   2. record the original manifest and the checksum of the broken one, each
 #      written to a temporary name and renamed, so a record is whole or absent,
-#   3. swap the broken manifest in with one rename.
+#   3. check that nobody changed the manifest meanwhile, and swap the broken one
+#      in with one rename. (Check and rename are two steps: a change in that
+#      instant would be lost from the manifest.)
 # The kubelet notices the change on its own and recreates the static pod.
 # Remote exit codes: 0 ok | 3 flag not found | 4 manifest already broken |
-#                    5 records of an earlier injection exist (run reset.sh).
+#                    5 records of an earlier injection exist (run reset.sh) |
+#                    6 the manifest changed meanwhile.
 rc=0
 lab_on_node "$NODE" 'sudo -n bash -s' <<'REMOTE' || rc=$?
 set -euo pipefail
 MANIFEST=/etc/kubernetes/manifests/kube-apiserver.yaml
 DIR=/var/lib/k8s-break-fix/kube-apiserver-misconfig
+ORIG="$DIR/kube-apiserver.yaml.orig"
+SHA="$DIR/injected.sha256"
 NEW="$DIR/kube-apiserver.yaml.k8s-break-fix-new"
 [[ -f "$MANIFEST" ]] || { echo "$MANIFEST not found" >&2; exit 3; }
-if [[ -e "$DIR/injected.sha256" || -e "$DIR/kube-apiserver.yaml.orig" ]]; then
-  echo "records of an earlier injection exist in $DIR; run reset.sh first" >&2
-  exit 5
-fi
-grep -q -- '- --etcd-server=' "$MANIFEST" && { echo "manifest already has --etcd-server" >&2; exit 4; }
-grep -q -- '- --etcd-servers=' "$MANIFEST" || { echo "--etcd-servers not found in $MANIFEST" >&2; exit 3; }
+if [[ -e "$SHA" || -e "$ORIG" ]]; then echo "records of an earlier injection exist in $DIR; run reset.sh first" >&2; exit 5; fi
 mkdir -p "$DIR"
 chmod 700 "$DIR"
-sed 's|^\([[:space:]]*- --etcd-server\)s=|\1=|' "$MANIFEST" >"$NEW"
-chmod --reference="$MANIFEST" "$NEW"
-grep -q -- '- --etcd-server=' "$NEW" || { rm -f "$NEW"; echo "edit did not apply" >&2; exit 3; }
-cp -a "$MANIFEST" "$DIR/kube-apiserver.yaml.orig.tmp"
-mv -fT "$DIR/kube-apiserver.yaml.orig.tmp" "$DIR/kube-apiserver.yaml.orig"
-sha256sum "$NEW" | awk '{print $1}' >"$DIR/injected.sha256.tmp"
-mv -fT "$DIR/injected.sha256.tmp" "$DIR/injected.sha256"
+cp -a "$MANIFEST" "$ORIG.tmp"
+grep -q -- '- --etcd-server=' "$ORIG.tmp" && { rm -f "$ORIG.tmp"; echo "manifest already has --etcd-server" >&2; exit 4; }
+grep -q -- '- --etcd-servers=' "$ORIG.tmp" || { rm -f "$ORIG.tmp"; echo "--etcd-servers not found in $MANIFEST" >&2; exit 3; }
+cp -a "$ORIG.tmp" "$NEW"
+sed -i 's|^\([[:space:]]*- --etcd-server\)s=|\1=|' "$NEW"
+grep -q -- '- --etcd-server=' "$NEW" || { rm -f "$NEW" "$ORIG.tmp"; echo "edit did not apply" >&2; exit 3; }
+mv -fT "$ORIG.tmp" "$ORIG"
+sha256sum "$NEW" | awk '{print $1}' >"$SHA.tmp"
+mv -fT "$SHA.tmp" "$SHA"
+cmp -s "$MANIFEST" "$ORIG" || { rm -f "$NEW" "$SHA" "$ORIG"; echo "the manifest changed meanwhile" >&2; exit 6; }
 mv -fT "$NEW" "$MANIFEST"
 REMOTE
 
@@ -75,9 +78,11 @@ fi
 # Any other reason for /readyz to fail is not this injection. (On the real
 # cluster the new container appears some 30 s after the manifest change;
 # until then the newest log is the old API server shutting down.)
+# The text counts only if every command that produced it succeeded.
 flag_rejected() {
-  grep -q 'unknown flag: --etcd-server' <<<"$(lab_on_node "$NODE" \
-    "sudo -n crictl logs \$(sudo -n crictl ps -a --name kube-apiserver -l -q) 2>&1 | tail -n 20" 2>/dev/null || true)"
+  local o
+  o="$(lab_on_node "$NODE" 'set -o pipefail; id="$(sudo -n crictl ps -a --name kube-apiserver -l -q)" && [ -n "$id" ] && sudo -n crictl logs "$id" 2>&1 | tail -n 20' 2>/dev/null)" || return 1
+  grep -q 'unknown flag: --etcd-server' <<<"$o"
 }
 log "Manifest changed on ${NODE}; waiting up to ${TIMEOUT}s for the API server to fail on the bad flag."
 deadline=$((SECONDS + TIMEOUT))

@@ -17,6 +17,7 @@
 # MOCK_APISERVER_LOG=<text>  the newest kube-apiserver log (Lab 4 inject evidence)
 # MOCK_SCHEDULER_LOG=<text>  the newest kube-scheduler log (Lab 11 inject evidence)
 # MOCK_SCHEDULER_LOG_RC=<n>  that log is printed, but the command exits <n>
+# MOCK_APISERVER_LOG_RC=<n>  that log is printed, but the command exits <n>
 # MOCK_CONTAINERD_STOPPED=@<epoch>  containerd's InactiveEnterTimestamp (Lab 3 drill)
 # MOCK_JOURNAL=<file>   the kubelet journal (see the journalctl case below)
 # MOCK_JOURNAL_FAIL=1   journalctl prints only an error and exits 1
@@ -90,7 +91,7 @@ case "$cmd" in
     echo "${MOCK_CONTAINERD:-active} ${MOCK_KUBELET:-active} ${MOCK_CRI:-cri-ok}"
     ;;
   *"crictl images"*) echo "registry.k8s.io/pause:3.10" ;;
-  *"crictl logs"*"kube-apiserver"*)
+  *"crictl logs"*"kube-apiserver"* | *"kube-apiserver"*"crictl logs"*)
     # Lab 4: the newest kube-apiserver log. MOCK_APISERVER_LOG wins; otherwise
     # the fake manifest decides.
     if [[ -n "${MOCK_APISERVER_LOG:-}" ]]; then
@@ -100,6 +101,7 @@ case "$cmd" in
     else
       echo 'I1227 08:35:12.874359       1 secure_serving.go:213] Serving securely on [::]:6443'
     fi
+    exit "${MOCK_APISERVER_LOG_RC:-0}"
     ;;
   *"crictl logs"*"kube-scheduler"* | *"kube-scheduler"*"crictl logs"*)
     # Lab 11: the same for the scheduler.

@@ -81,10 +81,15 @@ if [[ "$NS_STATE" == ours ]] && ! delete_incomplete_workload "$NS" "$NS_UID" "$T
   exit 0
 fi
 
-# 3. No workload to verify: kube-proxy must be back on NODE.
+# 3. No workload to verify: kube-proxy must be back on NODE. A failed read is
+# retried; if the last one failed too, that is an error, not "not healthy".
 deadline=$((SECONDS + TIMEOUT))
-until [[ "$(kube_proxy_ready_on "$NODE" 2>/dev/null || true)" == True ]]; do
+while true; do
+  look=0
+  ready="$(kube_proxy_ready_on "$NODE" 2>/dev/null)" || look=$?
+  if ((look == 0)) && [[ "$ready" == True ]]; then break; fi
   if ((SECONDS >= deadline)); then
+    ((look == 0)) || die "Cannot read the kube-proxy pods (is the API server reachable?); state not changed."
     log "kube-proxy is not running and Ready on ${NODE} after ${TIMEOUT}s."
     exit 1
   fi

@@ -41,8 +41,9 @@ api_ready() {
 }
 no_records_left() {
   local o
-  # sudo failing is "could not look" (exit != 0); an absent folder is empty.
-  o="$(out_or_fail sudo -n sh -c "ls -A '${RECORDS}' 2>/dev/null; true")" || return 1
+  # An absent folder is fine; one that cannot be listed (or is no folder), or
+  # sudo failing, is "could not look" (exit != 0).
+  o="$(out_or_fail sudo -n sh -c "if [ -d '${RECORDS}' ]; then ls -A '${RECORDS}'; elif [ -e '${RECORDS}' ] || [ -L '${RECORDS}' ]; then exit 1; else ls -d /var/lib >/dev/null; fi")" || return 1
   [[ -z "$o" ]]
 }
 no_lab_files_in_manifests() {

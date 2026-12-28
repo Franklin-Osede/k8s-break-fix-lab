@@ -37,11 +37,7 @@ require_lab_context
 # the cluster (reset.sh and selftest.sh already hold the lock).
 lab_lock
 
-owner="$(kubectl get namespace "$NS" -o jsonpath='{.metadata.labels.k8s-break-fix-lab/scenario}' 2>/dev/null || true)"
-if [[ "$owner" != "$SCENARIO" ]]; then
-  printf 'ERROR: the namespace %s of this scenario was not found. Run ./inject.sh first.\n' "$NS" >&2
-  exit 2
-fi
+require_scenario_namespace "$NS" "$SCENARIO"
 
 cluster_ip="$(kubectl -n "$NS" get service web -o jsonpath='{.spec.clusterIP}' 2>/dev/null)" && [[ -n "$cluster_ip" ]] || {
   printf 'ERROR: cannot read the ClusterIP of Service web in %s.\n' "$NS" >&2
@@ -86,6 +82,8 @@ while true; do
   if [[ "$reach" == ok && "$here" == True && "$everywhere" == yes ]]; then
     passes=$((passes + 1))
     if ((passes >= need)); then
+      # Still the same namespace after all that waiting?
+      require_scenario_namespace "$NS" "$SCENARIO"
       printf 'RECOVERED: client reaches http://web and its ClusterIP, and kube-proxy is ready on %s and on all %s nodes.\n' "$NODE" "$total"
       state_mark_recovered "$SCENARIO" "$NODE"
       exit 0

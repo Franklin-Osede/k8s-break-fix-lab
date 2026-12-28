@@ -194,6 +194,8 @@ What the cases protect in every scenario it applies to:
 | A successful answer counts only if its command also exits 0. An expected failure (a refusal, a timeout) counts only with its specific message. For `nslookup`, only the printed address counts: busybox can exit non-zero after resolving | all with a traffic or API check |
 | A change somebody makes meanwhile is kept: patches test the value they read, and a rejected patch stops the script | coredns-broken, service-\*, readiness-probe-failing, kube-proxy-broken, kube-scheduler-misconfig |
 | The shared namespace is deleted only if its UID is the one recorded at creation. If that record is missing, unreadable or different, reset deletes nothing and prints the command to do it by hand | the six client/web scenarios, kube-scheduler-misconfig |
+| `verify.sh` says recovered only in the namespace with the recorded UID, checked before and after looking | the six client/web scenarios except cni-cross-node, kube-scheduler-misconfig |
+| `inject.sh` changes only the `web` object it created, by its UID | service-\*, readiness-probe-failing, kube-scheduler-misconfig |
 | An interrupted inject or reset is finished by the next reset | kubelet-misconfig, kube-apiserver-misconfig, kube-scheduler-misconfig, the six client/web scenarios |
 | A failed lookup is an error, never "nothing there", and keeps the records | all |
 | The state says recovered only after the cleanup; if the check fails, the namespace stays | the six client/web scenarios, kube-scheduler-misconfig |
@@ -207,7 +209,7 @@ What they protect in one scenario:
 | containerd-down, cni-cross-node | Test pods are recorded: those left by a failed cleanup are deleted later, other pods never |
 | kubelet-misconfig, containerd-down | The drill accepts only journal lines written after the injection |
 | kubelet-misconfig | A manual fix clears the records; the kubelet is restarted after an interrupted reset |
-| kube-apiserver-misconfig | Works with the API server down: the cluster is identified offline by its CA fingerprint |
+| kube-apiserver-misconfig | Works with the API server down: the cluster is identified offline by its CA fingerprint; a manifest fixed by hand, or edited during inject or reset, is kept |
 | cni-cross-node | Only the firewall rule with this injection's unique comment is removed |
 | coredns-broken | `inject.sh` waits for the crash; other valid changes to the Corefile are kept |
 | service-wrong-targetport | A `targetPort` given by name is a valid fix |

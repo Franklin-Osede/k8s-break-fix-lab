@@ -325,6 +325,26 @@ read_scenario_namespace() { # <ns> <scenario>
   NS_STATE=ours
 }
 
+# For the verify.sh scripts: exits 2 unless namespace <ns> is the one this scenario
+# created, by its recorded UID. One with the same name and label proves nothing.
+# Call it before looking at the workload and again right before "recovered".
+require_scenario_namespace() { # <ns> <scenario>
+  read_scenario_namespace "$1" "$2"
+  [[ "$NS_STATE" == ours ]] || {
+    printf 'ERROR: the namespace %s of this scenario was not found. Run ./inject.sh first.\n' "$1" >&2
+    exit 2
+  }
+}
+
+# Reads the "<kind>|<uid>" lines printed when a workload was created and prints
+# the UID of its only object of that kind. A later patch tests it, so an object
+# that took the name is never changed.
+created_uid() { # <kind>
+  local uid
+  uid="$(sed -n "s/^$1|//p")"
+  [[ "$uid" =~ $UID_FORMAT ]] && printf '%s\n' "$uid"
+}
+
 # Forgets the namespace once it is gone. If that fails, the old UID stays: it is
 # harmless, because no other namespace can ever have it.
 forget_namespace() { rm -f "$NS_UID_FILE" 2>/dev/null || true; }

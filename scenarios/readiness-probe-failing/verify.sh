@@ -33,11 +33,7 @@ require_lab_context
 # the cluster (reset.sh and selftest.sh already hold the lock).
 lab_lock
 
-owner="$(kubectl get namespace "$NS" -o jsonpath='{.metadata.labels.k8s-break-fix-lab/scenario}' 2>/dev/null || true)"
-if [[ "$owner" != "$SCENARIO" ]]; then
-  printf 'ERROR: the namespace %s of this scenario was not found. Run ./inject.sh first.\n' "$NS" >&2
-  exit 2
-fi
+require_scenario_namespace "$NS" "$SCENARIO"
 for obj in deployment/web service/web pod/client; do
   kubectl -n "$NS" get "$obj" >/dev/null 2>&1 || {
     printf 'ERROR: %s is missing from %s. Run ./reset.sh, then ./inject.sh.\n' "$obj" "$NS" >&2
@@ -86,6 +82,8 @@ while true; do
   if [[ "$reach" == ok && "$ready" -gt 0 && "$has_probe" == yes && "$current" == yes ]]; then
     passes=$((passes + 1))
     if ((passes >= need)); then
+      # Still the same namespace after all that waiting?
+      require_scenario_namespace "$NS" "$SCENARIO"
       printf 'RECOVERED: client reaches http://web, the Service has %s ready endpoint(s), and all %s web replica(s) of the current template are ready with a readiness probe.\n' "$ready" "$want"
       state_mark_recovered "$SCENARIO" "$NODE"
       exit 0
