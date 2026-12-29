@@ -95,6 +95,8 @@ while true; do
   # Out of time, but only if the last check FAILED: a passing check always
   # gets to finish the stability run.
   if ((SECONDS >= deadline && passes == 0)); then
+    # Without a probe the answer does not depend on the request.
+    [[ "$reach" == ok || "$has_probe" == no ]] || require_client_exec "$NS"
     if [[ "$has_probe" == no ]]; then
       printf 'NOT FIXED: the web Deployment has no readiness probe (removing it is not a fix).\n'
     else

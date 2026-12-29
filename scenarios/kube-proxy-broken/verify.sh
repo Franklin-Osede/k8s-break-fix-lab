@@ -95,6 +95,7 @@ while true; do
   # Out of time, but only if the last check FAILED: a passing check always
   # gets to finish the stability run.
   if ((SECONDS >= deadline && passes == 0)); then
+    [[ "$reach" == ok ]] || require_client_exec "$NS"
     printf 'NOT FIXED: client %s; kube-proxy on %s: %s; kube-proxy DaemonSet: %s of %s nodes scheduled, %s ready.\n' \
       "${reach/#ok/reaches http://web}" "$NODE" "${here:-no pod}" \
       "${desired:-?}" "$total" "${ds_ready:-0}"

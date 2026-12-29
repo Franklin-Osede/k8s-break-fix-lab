@@ -3,13 +3,16 @@
 # Safe to run repeatedly. It restores the original config.yaml ONLY if the
 # current file is exactly the one inject.sh wrote (same checksum). If the file
 # is the original (fixed by hand, or the injection was interrupted before it
-# changed the file), only the records are removed. If it changed in any other way, it is left alone with a warning.
+# changed the file), only the records are removed. If it changed in any other
+# way, it is left alone with a warning, and its records are removed only after
+# the node proves healthy with that same file (so the lab can be injected again).
 # Exit code: that of verify.sh (0 healthy, 1 not healthy, 2 error). It reports
 # node health, NOT whether the file was restored: exit 0 after a checksum
 # warning means the node is healthy with a file this script did not write.
 # Usage: K8S_BREAK_FIX_LAB=1 ./reset.sh [node]   (default node: node01)
 set -euo pipefail
 
+SCENARIO="kubelet-misconfig"
 NODE="${1:-node01}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -24,7 +27,8 @@ require_worker_node "$NODE"
 #                    12 config.yaml is the original, records removed (fixed by
 #                       hand, or the injection stopped before changing it).
 rc=0
-lab_ssh "$NODE" 'sudo -n bash -s' <<'REMOTE' || rc=$?
+seen="$(
+  lab_ssh "$NODE" 'sudo -n bash -s' <<'REMOTE'
 set -euo pipefail
 CONFIG=/var/lib/kubelet/config.yaml
 NEW="${CONFIG}.k8s-break-fix-new"
@@ -60,19 +64,49 @@ if [[ -f "$ORIG" && -f "$SHA" && "$actual" == "$(cat "$SHA")" ]]; then
   rm -f "$SHA" "$ORIG" "$AT"
   exit 0
 fi
+echo "$actual"
 exit 11
 REMOTE
+)" || rc=$?
 
+changed=0
 case "$rc" in
   0) log "Original config.yaml restored on ${NODE} and kubelet restarted." ;;
   10) log "Nothing to restore on ${NODE}: no injection recorded there." ;;
-  11) log "WARNING: config.yaml on ${NODE} changed since the injection; NOT restored, file left untouched." ;;
+  11)
+    changed=1
+    log "WARNING: config.yaml on ${NODE} changed since the injection; NOT restored, file left untouched."
+    ;;
   12) log "config.yaml on ${NODE} is already the original (fixed by hand, or the injection stopped before changing it); records removed." ;;
   *) die "Could not reset ${NODE} (ssh or sudo error, exit ${rc})." ;;
 esac
 
 # The restore result above is separate from node health: verify.sh reports the
-# health and decides the exit code (0 healthy, 1 not healthy, 2 error). It also
-# marks the state as recovered on success.
+# health and decides the exit code (0 healthy, 1 not healthy, 2 error). The
+# state is marked below, after the cleanup.
 log "Checking node health on ${NODE}:"
-"${SCRIPT_DIR}/verify.sh" "$NODE"
+rc=0
+verify_without_marking "${SCRIPT_DIR}/verify.sh" "$NODE" || rc=$?
+((rc == 0)) || exit "$rc"
+
+# The checksum taken BEFORE the health check is tested again now: a file changed
+# meanwhile was never proven to work, so its records must stay.
+if ((changed == 1)); then
+  [[ "$seen" =~ ^[0-9a-f]{64}$ ]] || die "Could not read the checksum of the changed config.yaml on ${NODE}; injection records kept."
+  rc=0
+  lab_ssh "$NODE" 'sudo -n bash -s' <<REMOTE || rc=$?
+set -euo pipefail
+DIR=/var/lib/k8s-break-fix/kubelet-misconfig
+[[ "\$(sha256sum /var/lib/kubelet/config.yaml | awk '{print \$1}')" == "${seen}" ]] || exit 7
+rm -f "\$DIR/injected.sha256"
+rm -f "\$DIR/config.yaml.orig"
+rm -f "\$DIR/swapped_at"
+REMOTE
+  if ((rc == 7)); then
+    log "WARNING: config.yaml on ${NODE} changed again during the check; everything is kept so the next reset can check again."
+    exit 1
+  fi
+  ((rc == 0)) || die "Could not remove the injection records on ${NODE} (exit ${rc})."
+  log "The changed config.yaml works: kept as it is, injection records removed."
+fi
+state_mark_recovered "$SCENARIO" "$NODE"

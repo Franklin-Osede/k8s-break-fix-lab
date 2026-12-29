@@ -11,9 +11,10 @@ practice.
 > **Warning:** this lab deliberately breaks clusters. Use it **only** on disposable local
 > training clusters. Never point it at a shared, staging or production cluster.
 
-Labs 1–11 have real cluster results below. [Labs 12–21](practice/README.md)
-are timed, manual CKA exercises with independent checks. Their live validation is
-PENDING. Start with [Lab 12, RBAC](practice/12-rbac.md).
+Labs 1–11 have real cluster results below. [Labs 12–27](practice/README.md) are timed
+CKA tasks to do by hand; each one was solved and graded on a real cluster.
+[CKA coverage](docs/cka-coverage.md) maps every exam objective to its labs. Start with
+[Lab 12, RBAC](practice/12-rbac.md).
 
 ## Prerequisites
 
@@ -163,6 +164,10 @@ Kubernetes v1.37.2, containerd 2.2.1, Flannel):
 | readiness-probe-failing | PASS, 14/14 stages, ~1m | 2026-12-28, `93269b0` |
 | kube-proxy-broken | PASS, 14/14 stages, ~1m25s | 2026-12-28, `93269b0` |
 | kube-scheduler-misconfig | PASS, 14/14 stages, ~2m50s | 2026-12-28, `93269b0` |
+
+The scripts of kubelet-misconfig, containerd-down, service-no-endpoints,
+service-wrong-targetport, readiness-probe-failing and kube-proxy-broken changed after
+`93269b0`. Their new self-test run on the cluster is PENDING.
 
 `drill.sh` contains the solution, so do not read it before practising a scenario. Only
 scenarios with a `drill.sh` and `verify.sh --once` can be self-tested; the others are

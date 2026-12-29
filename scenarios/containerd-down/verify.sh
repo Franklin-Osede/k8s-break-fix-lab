@@ -113,5 +113,16 @@ if kubectl wait pod "$TEST_POD" -n default --for=condition=Ready --timeout="${re
   exit 0
 fi
 
+# A failed wait can also be a lost connection or a refused watch. Only a pod that
+# was read and is not Ready counts as "not fixed".
+if ! pod_ready="$(kubectl get pod "$TEST_POD" -n default \
+  -o jsonpath='{.status.phase}/{.status.conditions[?(@.type=="Ready")].status}' 2>&1)"; then
+  printf 'ERROR: cannot read the test pod on %s, so the check proves nothing: %s\n' "$NODE" "$pod_ready" >&2
+  exit 2
+fi
+if [[ "$pod_ready" == */True ]]; then
+  printf 'ERROR: the test pod on %s is Ready, but waiting for it failed; run the check again.\n' "$NODE" >&2
+  exit 2
+fi
 printf 'NOT FIXED: node %s is Ready, but a new pod could not start on it.\n' "$NODE"
 exit 1

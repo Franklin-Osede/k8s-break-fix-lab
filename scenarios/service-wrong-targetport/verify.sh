@@ -88,6 +88,7 @@ while true; do
   # gets to finish the stability run (otherwise a fix that lands right at the
   # deadline would be reported as "not fixed" while everything works).
   if ((SECONDS >= deadline && passes == 0)); then
+    [[ "$reach" == ok ]] || require_client_exec "$NS"
     if [[ "$reach" == ok && "$ready" -gt 0 ]]; then
       printf 'NOT FIXED: client reaches http://web, but the Service targetPort (%s) is not a container port (%s).\n' "$target" "$declared"
     else

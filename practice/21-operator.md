@@ -1,6 +1,6 @@
 # 21. Inspect a CRD and observe reconciliation
 
-**12 minutes.** Use the [shared setup](README.md) with lab 21. Use a disposable cluster with a functioning [cert-manager installation](https://cert-manager.io/docs/configuration/selfsigned/) and webhook. Run the checks on Linux with OpenSSL and GNU base64. Do not install or remove cluster-wide components during this task. Use a disposable self-signed certificate only.
+**12 minutes.** Use the [shared setup](README.md) with lab 21. Use a disposable cluster with a functioning cert-manager installation and webhook. The page on [self-signed issuers](https://cert-manager.io/docs/configuration/selfsigned/) helps. Run the checks on Linux with OpenSSL and GNU base64. Do not install or remove cluster-wide components during this task. Use a disposable self-signed certificate only.
 
 ## Task
 

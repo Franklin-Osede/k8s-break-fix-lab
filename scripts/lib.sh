@@ -282,6 +282,16 @@ client_gets_page() { # <ns> <host>
   grep -q 'Welcome to nginx' <<<"$page"
 }
 
+# Call before reporting "not fixed" because of a request from the pod "client":
+# a failed kubectl exec looks the same as a failed request, but proves nothing
+# about the Service. A local command in the pod tells them apart. Exits 2.
+require_client_exec() { # <ns>
+  local why
+  why="$(kubectl -n "$1" exec client -- true 2>&1 >/dev/null)" && return 0
+  printf 'ERROR: kubectl exec into client fails, so the check proves nothing: %s\n' "${why:-no message}" >&2
+  exit 2
+}
+
 # Returns 0 only on positive evidence: wget ran in the pod "client", failed, and
 # printed exactly <line>. A kubectl exec or API error is never evidence of a
 # break, and neither is another wget error (e.g. a refusal by 127.0.0.1).

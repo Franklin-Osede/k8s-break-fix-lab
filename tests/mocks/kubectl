@@ -39,6 +39,9 @@ Environment switches:
                         before somebody changed it); patches see the real one
   MOCK_APP_DOWN=1       once the probe path is /healthz, the web pod refuses direct
                         connections (Lab 9: the app itself is down)
+  MOCK_WAIT_FAIL=1      Lab 3: kubectl wait for the test pod fails
+  MOCK_POD_READ_FAIL=1  Lab 3: reading that test pod fails
+  MOCK_POD_STATE=x/y    Lab 3: its phase and Ready condition
   MOCK_PARTIAL_PAGE=1   wget from the client prints the page, then fails (exit 1)
   MOCK_CLUSTERIP_DOWN=1 the ClusterIP of web times out while the name answers
   MOCK_EXEC_DOWN=1      every "kubectl exec client" fails like an API error
@@ -452,6 +455,14 @@ if "rollout" in j and "coredns" in j and os.path.exists(STUCK):
     else:
         sys.stderr.write("error: timed out waiting for the condition\n")
         sys.exit(1)
+if "break-fix-runtime-check" in j and a[0] == "wait" and os.environ.get("MOCK_WAIT_FAIL"):
+    sys.stderr.write("error: unable to watch the pod\n")
+    sys.exit(1)
+if "break-fix-runtime-check" in j and a[:2] == ["get", "pod"]:
+    if os.environ.get("MOCK_POD_READ_FAIL"):
+        sys.stderr.write("The connection to the server was refused\n")
+        sys.exit(1)
+    out(os.environ.get("MOCK_POD_STATE", "Running/True"))
 if "rollout" in j or (a and a[0] == "wait"):
     out("")
 
