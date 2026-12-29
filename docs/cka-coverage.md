@@ -20,11 +20,11 @@ PARTIAL means that something is still missing for at least one lab of the row.
 
 | Objective | Labs | Labs built | Checker | Real run | Practised |
 | --- | --- | --- | --- | --- | --- |
-| Clusters and nodes | 1, 2, 3 | DONE | DONE | PARTIAL | PENDING |
-| Cluster components | 4, 7, 10, 11 | DONE | DONE | PARTIAL | PENDING |
+| Clusters and nodes | 1, 2, 3 | DONE | DONE | DONE | PENDING |
+| Cluster components | 4, 7, 10, 11 | DONE | DONE | DONE | PENDING |
 | Cluster and application resource usage | 17, 25 | DONE | DONE | DONE | PENDING |
-| Container output streams | 1 to 4, 11, 25 | DONE | DONE | PARTIAL | PENDING |
-| Services and networking | 5 to 10 | DONE | DONE | PARTIAL | PENDING |
+| Container output streams | 1 to 4, 11, 25 | DONE | DONE | DONE | PENDING |
+| Services and networking | 5 to 10 | DONE | DONE | DONE | PENDING |
 
 ## Cluster architecture, installation and configuration (25%)
 
@@ -36,7 +36,7 @@ PARTIAL means that something is still missing for at least one lab of the row.
 | Cluster lifecycle | 20, 22 | DONE | DONE | DONE | PENDING |
 | Highly available control plane | 23 | DONE | DONE | DONE | PENDING |
 | Helm and Kustomize for cluster components | 19, 19c, 21b | DONE | DONE | DONE | PENDING |
-| Extension interfaces: CNI, CSI, CRI | 3, 5, 22, 24 | DONE | DONE | PARTIAL | PENDING |
+| Extension interfaces: CNI, CSI, CRI | 3, 5, 22, 24 | DONE | DONE | DONE | PENDING |
 | CRDs and operators | 21, 21b | DONE | DONE | DONE | PENDING |
 
 ## Services and networking (20%)
@@ -45,7 +45,7 @@ PARTIAL means that something is still missing for at least one lab of the row.
 | --- | --- | --- | --- | --- | --- |
 | Connectivity between pods | 5 | DONE | DONE | DONE | PENDING |
 | Network policies | 13, 13b | DONE | DONE | DONE | PENDING |
-| Service types and endpoints | 6, 8, 10, 26 | DONE | DONE | PARTIAL | PENDING |
+| Service types and endpoints | 6, 8, 10, 26 | DONE | DONE | DONE | PENDING |
 | Gateway API | 18 | DONE | DONE | DONE | PENDING |
 | Ingress controllers and resources | 18 | DONE | DONE | DONE | PENDING |
 | CoreDNS | 7, 13b, 26 | DONE | DONE | DONE | PENDING |
@@ -57,7 +57,7 @@ PARTIAL means that something is still missing for at least one lab of the row.
 | Deployments, rolling updates and rollbacks | 16 | DONE | DONE | DONE | PENDING |
 | ConfigMaps and Secrets | 17 | DONE | DONE | DONE | PENDING |
 | Workload autoscaling | 17 | DONE | DONE | DONE | PENDING |
-| Self-healing workloads | 9, 16, 27 | DONE | DONE | PARTIAL | PENDING |
+| Self-healing workloads | 9, 16, 27 | DONE | DONE | DONE | PENDING |
 | Pod admission and scheduling | 15, 27 | DONE | DONE | DONE | PENDING |
 
 ## Storage (10%)
@@ -70,9 +70,8 @@ PARTIAL means that something is still missing for at least one lab of the row.
 
 ## What the statuses rest on
 
-- Labs 1 to 11: self-test results on commit `93269b0`, in the [README](../README.md).
-  The scripts of Labs 2, 3, 6, 8, 9 and 10 changed afterwards and need a new run on the
-  cluster. Until then, the real run of their rows stays PARTIAL.
+- Labs 1 to 11: self-test results in the [README](../README.md). Labs 2, 3, 6, 8, 9 and
+  10 passed on commit `ebe03d7`; Labs 1, 4, 5, 7 and 11 passed on `93269b0`.
 - Labs 12 to 27: on 2026-12-28 and 2026-12-29 each one was solved on a real cluster, and
   its checker passed a correct solution and rejected at least two wrong ones there. The
   checkers are kept out of this repository because they give the answers away.

@@ -154,20 +154,20 @@ Kubernetes v1.37.2, containerd 2.2.1, Flannel):
 | Scenario | Self-test | Run |
 | --- | --- | --- |
 | kubelet-down | PASS, 14/14 stages, ~1m50s | 2026-12-28, `93269b0` |
-| kubelet-misconfig | PASS, 14/14 stages, ~3m45s | 2026-12-28, `93269b0` |
-| containerd-down | PASS, 14/14 stages, ~1m40s | 2026-12-28, `93269b0` |
+| kubelet-misconfig | PASS, 14/14 stages, ~4m | 2026-12-29, `ebe03d7` |
+| containerd-down | PASS, 14/14 stages, ~2m | 2026-12-29, `ebe03d7` |
 | kube-apiserver-misconfig | PASS, 14/14 stages, ~3m15s | 2026-12-28, `93269b0` |
 | cni-cross-node | PASS, 14/14 stages, ~1m40s | 2026-12-28, `93269b0` |
-| service-no-endpoints | PASS, 14/14 stages, ~50s | 2026-12-28, `93269b0` |
+| service-no-endpoints | PASS, 14/14 stages, ~1m15s | 2026-12-29, `ebe03d7` |
 | coredns-broken | PASS, 14/14 stages, ~1m30s | 2026-12-28, `93269b0` |
-| service-wrong-targetport | PASS, 14/14 stages, ~50s | 2026-12-28, `93269b0` |
-| readiness-probe-failing | PASS, 14/14 stages, ~1m | 2026-12-28, `93269b0` |
-| kube-proxy-broken | PASS, 14/14 stages, ~1m25s | 2026-12-28, `93269b0` |
+| service-wrong-targetport | PASS, 14/14 stages, ~1m05s | 2026-12-29, `ebe03d7` |
+| readiness-probe-failing | PASS, 14/14 stages, ~2m20s | 2026-12-29, `ebe03d7` |
+| kube-proxy-broken | PASS, 14/14 stages, ~2m55s | 2026-12-29, `ebe03d7` |
 | kube-scheduler-misconfig | PASS, 14/14 stages, ~2m50s | 2026-12-28, `93269b0` |
 
-The scripts of kubelet-misconfig, containerd-down, service-no-endpoints,
-service-wrong-targetport, readiness-probe-failing and kube-proxy-broken changed after
-`93269b0`. Their new self-test run on the cluster is PENDING.
+The six scenarios marked `ebe03d7` changed after `93269b0` and were run again on that
+commit. The scripts of the other five did not change, and the only change in the shared
+`scripts/lib.sh` is a new function that they do not call.
 
 `drill.sh` contains the solution, so do not read it before practising a scenario. Only
 scenarios with a `drill.sh` and `verify.sh --once` can be self-tested; the others are
