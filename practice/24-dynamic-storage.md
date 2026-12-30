@@ -2,7 +2,14 @@
 
 **18 minutes.** Use the [shared setup](README.md) with lab 24. The cluster needs the CSI driver hostpath.csi.k8s.io, and no default StorageClass.
 
-Preparation, before the timer. Wait until pod archive is Ready.
+Preparation, before the timer. First look for remains of an earlier attempt or of other work:
+
+```bash
+kubectl get storageclass,pv
+kubectl get pvc -A
+```
+
+Stop if a class is named cka24-something, if a volume belongs to a claim of cka-24, or if a claim of another namespace is Pending: it could take the default class of this lab. Then create the preparation, and wait until pod archive is Ready.
 
 ```bash
 kubectl get csidrivers
@@ -22,12 +29,13 @@ kubectl -n "$NS" create -f setup/24.yaml
 kubectl get storageclass
 kubectl -n "$NS" get pvc,pods -o wide
 kubectl get pv
+kubectl -n "$NS" get pvc temp -o jsonpath='{.spec.accessModes}{"\n"}'
 kubectl -n "$NS" exec writer -- sh -c 'echo hello >/data/note'
 kubectl -n "$NS" exec reader -- cat /data/note
 kubectl -n "$NS" exec reader -- touch /data/other
 ```
 
-Both claims are Bound to volumes that nobody created by hand. Reader prints hello, and touch fails because the file system is read-only. The volume of old is Released with policy Retain. The policy of a volume is copied from its class when it is created, so changing the class later does not save it.
+Both claims are Bound to volumes that nobody created by hand. The access mode of temp is ReadWriteOncePod: ReadWriteOnce would let a second pod on the same node use it. Reader prints hello, and touch fails because the file system is read-only. The volume of old is Released with policy Retain. The policy of a volume is copied from its class when it is created, so changing the class later does not save it.
 
 </details>
 
@@ -39,7 +47,7 @@ kubectl -n "$NS" delete pvc ledger temp
 kubectl get pv -o custom-columns=NAME:.metadata.name,NS:.spec.claimRef.namespace,CLAIM:.spec.claimRef.name,PHASE:.status.phase
 ```
 
-For each volume of your namespace, with its name instead of NAME:
+Every volume listed for your namespace is from this session, because there were none when you started. For each one, with its name instead of NAME:
 
 ```bash
 kubectl patch pv NAME -p '{"spec":{"persistentVolumeReclaimPolicy":"Delete"}}'

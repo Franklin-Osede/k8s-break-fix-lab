@@ -21,13 +21,16 @@ Grant nothing else.
 ```bash
 who="system:serviceaccount:$NS:auditor"
 kubectl get clusterrole/node-viewer clusterrolebinding/audit-nodes -o yaml
+kubectl -n "$NS" get serviceaccount auditor
 kubectl auth whoami --as="$who"
+grep -Fx "$who" ~/"$NS"/identity.txt
+kubectl auth can-i get nodes --as="$who"
 kubectl auth can-i list nodes --as="$who"
 kubectl auth can-i delete nodes --as="$who"
 kubectl auth can-i list pods -A --as="$who"
 ```
 
-Expect one yes followed by two no answers. Nodes have no namespace, so a RoleBinding would not grant them even if it refers to a ClusterRole.
+The account exists, and grep prints the line of your file: it is the user name the API server reports. Expect two yes followed by two no answers. Nodes have no namespace, so a RoleBinding would not grant them even if it refers to a ClusterRole.
 
 </details>
 

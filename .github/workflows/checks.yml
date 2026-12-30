@@ -18,10 +18,10 @@ jobs:
       - uses: actions/checkout@v5
 
       - name: Bash syntax
-        run: git ls-files -z '*.sh' tests/mocks/multipass tests/mocks/ssh tests/mocks/iptables tests/mocks/ip | xargs -0 -n1 bash -n
+        run: git ls-files -z '*.sh' tests/mocks/multipass tests/mocks/ssh tests/mocks/iptables tests/mocks/ip tests/mocks/sudo tests/mocks/hostname | xargs -0 -n1 bash -n
 
       - name: ShellCheck
-        run: git ls-files -z '*.sh' tests/mocks/multipass tests/mocks/ssh tests/mocks/iptables tests/mocks/ip | xargs -0 shellcheck -x -S warning
+        run: git ls-files -z '*.sh' tests/mocks/multipass tests/mocks/ssh tests/mocks/iptables tests/mocks/ip tests/mocks/sudo tests/mocks/hostname | xargs -0 shellcheck -x -S warning
 
       - name: Python mock compiles
         run: python3 -m py_compile tests/mocks/kubectl

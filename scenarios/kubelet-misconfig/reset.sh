@@ -9,11 +9,11 @@
 # Exit code: that of verify.sh (0 healthy, 1 not healthy, 2 error). It reports
 # node health, NOT whether the file was restored: exit 0 after a checksum
 # warning means the node is healthy with a file this script did not write.
-# Usage: K8S_BREAK_FIX_LAB=1 ./reset.sh [node]   (default node: node01)
+# Usage: K8S_BREAK_FIX_LAB=1 ./reset.sh [node]   (default: the node of the active injection, else node01)
 set -euo pipefail
 
 SCENARIO="kubelet-misconfig"
-NODE="${1:-node01}"
+NODE="${1:-}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # shellcheck source=SCRIPTDIR/../../scripts/lib.sh
@@ -21,6 +21,7 @@ source "${SCRIPT_DIR}/../../scripts/lib.sh"
 
 require_lab_switch
 require_lab_context
+resolve_node "$SCENARIO" "$NODE"
 require_worker_node "$NODE"
 
 # Remote exit codes: 0 restored | 10 nothing recorded | 11 file changed since injection
@@ -58,6 +59,9 @@ if [[ -f "$ORIG" && "$actual" == "$(sha256sum "$ORIG" | awk '{print $1}')" ]]; t
 fi
 if [[ -f "$ORIG" && -f "$SHA" && "$actual" == "$(cat "$SHA")" ]]; then
   cp -a "$ORIG" "$NEW"
+  # An edit made since the checksum above is kept, and so are the records.
+  actual="$(sha256sum "$CONFIG" | awk '{print $1}')"
+  [[ "$actual" == "$(cat "$SHA")" ]] || { rm -f "$NEW"; echo "$actual"; exit 11; }
   mv -fT "$NEW" "$CONFIG"
   systemctl restart kubelet
   # The injection is undone: remove its records so a second reset is a no-op.

@@ -25,8 +25,11 @@ append_once "$BASHRC" 'alias k=kubectl'
 append_once "$BASHRC" 'export do="--dry-run=client -o yaml"'
 append_once "$BASHRC" 'export now="--force --grace-period=0"'
 
-# Bash completion for kubectl and for the `k` alias, only if it works here.
-if command -v kubectl >/dev/null 2>&1 && kubectl completion bash >/dev/null 2>&1; then
+# Bash completion for kubectl and for the `k` alias, only if it works here. The
+# script kubectl prints needs the functions of the bash-completion package.
+if [[ ! -r /usr/share/bash-completion/bash_completion && ! -r /etc/bash_completion ]]; then
+  echo "The bash-completion package is not installed; skipping completion."
+elif command -v kubectl >/dev/null 2>&1 && kubectl completion bash >/dev/null 2>&1; then
   append_once "$BASHRC" 'source <(kubectl completion bash)'
   append_once "$BASHRC" 'complete -o default -F __start_kubectl k'
 else

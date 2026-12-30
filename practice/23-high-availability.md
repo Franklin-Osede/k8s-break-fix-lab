@@ -25,7 +25,7 @@ kubectl get configmap survived
 
 Expect ok from the load balancer, three Ready control planes with four components each, and three healthy etcd members. With three members etcd tolerates the loss of one: two still agree. With two lost, the API stops accepting writes.
 
-The load balancer is now the only single point of failure. Stop HAProxy and see what kubectl answers.
+The load balancer is now the only single point of failure. Stop HAProxy and see what kubectl answers. Then start it again, and go on only when readyz answers ok through it.
 
 </details>
 

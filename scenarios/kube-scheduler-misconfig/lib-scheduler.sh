@@ -43,6 +43,9 @@ YAML
     if node="$(kubectl -n default get pod "$name" -o jsonpath='{.spec.nodeName}' 2>/dev/null)"; then
       read_ok=1
       if [[ -n "$node" ]]; then rc=0; break; fi
+    else
+      # Only the last look counts: the pod may have got a node since the one before.
+      read_ok=0
     fi
     ((SECONDS < deadline)) || break
     sleep 2
@@ -72,10 +75,11 @@ wait_for_scheduler() { # <timeout> <stable>
     else
       since=""
     fi
-    # A stability window in progress may finish after the deadline.
+    # A stability window in progress may finish after the deadline. One bad look, or
+    # a new pod that stays Pending, ends it.
     if ((SECONDS >= deadline)); then
       ((look != 2)) || return 2
-      [[ -n "$since" ]] && ((SECONDS < deadline + $2 + 5)) || return 1
+      [[ -n "$since" ]] || return 1
     fi
     sleep 2
   done

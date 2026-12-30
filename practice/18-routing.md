@@ -8,7 +8,7 @@ kubectl get gateways.gateway.networking.k8s.io -A
 kubectl -n "$NS" create deployment web --image=nginx:1.27-alpine
 kubectl -n "$NS" expose deployment web --port=80
 kubectl -n "$NS" rollout status deployment/web --timeout=120s
-kubectl -n "$NS" exec deployment/web -- sh -c 'echo cka18 >/usr/share/nginx/html/index.html'
+kubectl -n "$NS" exec deployment/web -- sh -c 'cd /usr/share/nginx/html && echo cka18 >index.html && mkdir -p sub && echo cka18-sub >sub/index.html'
 ```
 
 ## Task
@@ -24,9 +24,11 @@ kubectl -n "$NS" describe ingress classic
 kubectl -n "$NS" get httproute modern -o yaml
 curl -fsS -H 'Host: classic.cka18.test' "${INGRESS_URL:?set INGRESS_URL}/"
 curl -fsS -H 'Host: modern.cka18.test' "${GATEWAY_URL:?set GATEWAY_URL}/"
+curl -fsS -H 'Host: classic.cka18.test' "$INGRESS_URL/sub/"
+curl -fsS -H 'Host: modern.cka18.test' "$GATEWAY_URL/sub/"
 ```
 
-Both responses must contain cka18. Inspect the intended route parent for Accepted=True and ResolvedRefs=True on the current generation. If the pod restarted, restore the test marker before probing.
+The first two responses are cka18 and the last two cka18-sub: a prefix also covers the paths below it, an exact match does not. Inspect the intended route parent for Accepted=True and ResolvedRefs=True on the current generation. If the pod restarted, restore both test markers before probing.
 
 </details>
 

@@ -1,6 +1,6 @@
 # 22. Build a cluster by hand with kubeadm
 
-**45 minutes.** This lab does not use the shared setup: it needs two empty Ubuntu 24.04 machines, lab22-cp and lab22-node01, that can reach each other by name and use swap. The Calico v3.33.1 manifests are in ~/calico on lab22-cp, in the order in which they are applied.
+**45 minutes.** This lab does not use the shared setup: it needs two empty Ubuntu 24.04 machines, lab22-cp and lab22-node01, that can reach each other by name and use swap. The Calico v3.33.1 manifests, for the installation with the Tigera operator, are in ~/calico on lab22-cp, in the order in which they are applied.
 
 Use the kubernetes.io documentation, as in the exam. Work on each machine with sudo.
 

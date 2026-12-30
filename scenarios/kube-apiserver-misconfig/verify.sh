@@ -35,15 +35,26 @@ require_lab_context
 # the cluster (reset.sh and selftest.sh already hold the lock).
 lab_lock
 
+# Returns 0 healthy | 1 not | 2 the API answers, but refuses to list the nodes for
+# lack of permission: that says nothing about the repair.
 api_healthy() {
   local o
   # Exit 0 AND "ok": an answer followed by an error is not healthy.
-  o="$(kubectl get --raw='/readyz' --request-timeout=5s 2>/dev/null)" && [[ "$o" == ok ]] &&
-    kubectl get nodes --request-timeout=5s >/dev/null 2>&1
+  o="$(kubectl get --raw='/readyz' --request-timeout=5s 2>/dev/null)" && [[ "$o" == ok ]] || return 1
+  o="$(kubectl get nodes --request-timeout=5s 2>&1 >/dev/null)" && return 0
+  [[ "$o" != *"(Forbidden)"* ]] || return 2
+  return 1
+}
+cannot_look() {
+  printf 'ERROR: the API server answers, but this user may not list the nodes, so the check proves nothing.\n' >&2
+  exit 2
 }
 
 if ((ONCE == 1)); then
-  if api_healthy; then
+  look=0
+  api_healthy || look=$?
+  ((look != 2)) || cannot_look
+  if ((look == 0)); then
     printf 'RECOVERED: the API server is ready and serves requests.\n'
     state_mark_recovered "$SCENARIO" "$NODE"
     exit 0
@@ -55,7 +66,9 @@ fi
 deadline=$((SECONDS + TIMEOUT))
 stable_since=""
 while true; do
-  if api_healthy; then
+  look=0
+  api_healthy || look=$?
+  if ((look == 0)); then
     [[ -n "$stable_since" ]] || stable_since=$SECONDS
     if ((SECONDS - stable_since >= STABLE)); then
       printf 'RECOVERED: the API server is ready and has kept answering for %ss.\n' "$STABLE"
@@ -66,15 +79,12 @@ while true; do
     stable_since=""
   fi
 
-  # Out of time, but a healthy run in progress may finish its stability window
-  # (up to STABLE seconds past the deadline), as in Lab 2.
-  if ((SECONDS >= deadline)); then
-    if [[ -z "$stable_since" ]] || ((SECONDS >= deadline + STABLE + INTERVAL)); then
-      break
-    fi
-  fi
+  # Out of time, but the healthy run in progress may finish its stability window,
+  # as in Lab 2. One bad answer ends it.
+  ((SECONDS < deadline)) || [[ -n "$stable_since" ]] || break
   sleep "$INTERVAL"
 done
 
+((look != 2)) || cannot_look
 printf 'NOT FIXED: the API server did not stay ready for %ss within %ss.\n' "$STABLE" "$TIMEOUT"
 exit 1

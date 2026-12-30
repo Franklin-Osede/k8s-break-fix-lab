@@ -14,6 +14,7 @@ cmd="${*: -1}"
 scenario="$(sed -n 's/.*selftest\.sh \([a-z0-9-]*\).*/\1/p' <<<"$cmd")"
 [[ -n "$scenario" ]] || { echo "fake multipass: unsupported command: $cmd" >&2; exit 1; }
 echo "$scenario" >>"$MOCK_STATE/selftest-calls"
+printf '%s\n' "$cmd" >>"$MOCK_STATE/selftest-cmds"
 result="$(tr ' ' '\n' <<<"${MOCK_SELFTEST:-}" | sed -n "s/^${scenario}://p")"
 run_id="${scenario}-20261220T000000Z"
 dir="$MOCK_STATE/runs/$run_id"

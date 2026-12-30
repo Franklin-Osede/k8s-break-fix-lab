@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Checks whether the coredns-broken scenario has been fixed.
 # All required, twice in a row:
-#   1. from client, the full name web.break-fix-app.svc.cluster.local resolves,
+#   1. from client, the full name web.break-fix-app.svc.cluster.local resolves
+#      to the ClusterIP of Service web. The printed address decides, not the exit
+#      code: busybox nslookup can exit non-zero after resolving,
 #   2. from client, http://web returns the nginx page,
 #   3. the CoreDNS Deployment has at least one available replica.
-# Usage: ./verify.sh [--once] [node]   (default node: node01; kept for a common interface)
+# Usage: ./verify.sh [--once] [node]   (default: the node of the active injection)
 #   --once  observe once and answer now, no waiting. Used by selftest.sh.
 # Env:   VERIFY_TIMEOUT=<seconds>  total time to wait (default 120; CoreDNS can
 #        take a minute to reload a fixed ConfigMap on its own)
@@ -17,7 +19,7 @@ if [[ "${1:-}" == "--once" ]]; then
   ONCE=1
   shift
 fi
-NODE="${1:-node01}"
+NODE="${1:-}"
 TIMEOUT="${VERIFY_TIMEOUT:-120}"
 INTERVAL=5
 NS="break-fix-app"
@@ -32,10 +34,16 @@ require_lab_context
 # One lab operation at a time: no inject or reset can start while this looks at
 # the cluster (reset.sh and selftest.sh already hold the lock).
 lab_lock
+resolve_node "$SCENARIO" "$NODE"
 
 require_scenario_namespace "$NS" "$SCENARIO"
 kubectl -n "$NS" get pod client >/dev/null 2>&1 || {
   printf 'ERROR: pod/client is missing from %s. Run ./reset.sh, then ./inject.sh.\n' "$NS" >&2
+  exit 2
+}
+
+cluster_ip="$(kubectl -n "$NS" get service web -o jsonpath='{.spec.clusterIP}' 2>/dev/null)" && [[ -n "$cluster_ip" ]] || {
+  printf 'ERROR: cannot read the ClusterIP of Service web in %s.\n' "$NS" >&2
   exit 2
 }
 
@@ -49,7 +57,8 @@ fi
 while true; do
   resolves=fail
   reach=fail
-  kubectl -n "$NS" exec client -- nslookup "$FQDN" >/dev/null 2>&1 && resolves=ok
+  answer="$(kubectl -n "$NS" exec client -- nslookup "$FQDN" 2>/dev/null || true)"
+  grep -qE "^Address:[[:space:]]+${cluster_ip//./\\.}\$" <<<"$answer" && resolves=ok
   client_gets_page "$NS" web && reach=ok
 
   # An API error is exit 2, never "0 replicas" (which would read as not fixed).
@@ -82,8 +91,7 @@ while true; do
       printf 'ERROR: kubectl exec into client fails, so the checks prove nothing.\n' >&2
       exit 2
     fi
-    printf 'NOT FIXED: client cannot resolve or reach web (resolve=%s, http=%s, CoreDNS available=%s).\n' \
-      "$resolves" "$reach" "$available"
+    printf 'NOT FIXED: client cannot reach http://web by name (name: %s, page: %s).\n' "$resolves" "$reach"
     exit 1
   fi
   sleep "$INTERVAL"

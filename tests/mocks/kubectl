@@ -104,6 +104,17 @@ Environment switches:
   MOCK_WEB_PLACED=1     somebody placed the Pending web pod by hand (nodeName)
   MOCK_NOT_SCHEDULED=1  the scheduler pod is Ready, but new pods get no node
   MOCK_REPLICAS_CONCURRENT=1  Deployment web is scaled to 3 right before every patch
+  MOCK_NSLOOKUP=wrong   the full name of web resolves to another address, exit 0;
+                        =rc1: to the right one, but nslookup exits 1 (Lab 7)
+  MOCK_FRESH_POD=x      the new pod Lab 9's check makes from the template is NotReady,
+                        or cannot be read (x = unreadable)
+  MOCK_EXTRA_SELECTOR=x one more line of Service web's selector (Lab 8)
+  MOCK_NO_PORTS=1       the container of Deployment web declares no port (Lab 8)
+  MOCK_POD_IP_FAIL=1    reading the IP of a Lab 5 test pod fails
+  MOCK_WEB_DOWN_ONLY=1  http://web does not answer the client; everything else works
+  MOCK_NODES_FORBIDDEN=1  listing the nodes is refused for lack of permission (Lab 4)
+  MOCK_PLACEMENT_LOST=1 the Lab 11 test pod is read once without a node, then never again
+  log-kubeconfig        KUBECONFIG seen by every call
   pods/<name>           pods in "default" (content: their probe label value)
 """
 import json, os, re, signal, sys
@@ -127,6 +138,9 @@ def refused():
     sys.exit(1)
 
 
+open(os.path.join(S, "log-kubeconfig"), "a").write(os.environ.get("KUBECONFIG", "none") + "\n")
+if "config view" in j and "--flatten" in j:
+    out("apiVersion: v1\nkind: Config\n")
 if "config current-context" in j:
     out("kubernetes-admin@kubernetes\n")
 # The cluster CA in the kubeconfig: read offline, works while the API is down.
@@ -144,6 +158,9 @@ if os.environ.get("MOCK_BREAK_MANIFEST") and ("get nodes --request-timeout" in j
     text = text.replace("- --etcd-servers=", "- --etcd-server=")
     text = re.sub(r"(- --kubeconfig=.*/)scheduler\.conf", r"\1kube-scheduler.conf", text)
     open(os.environ["MOCK_BREAK_MANIFEST"], "w").write(text)
+if "get nodes --request-timeout" in j and os.environ.get("MOCK_NODES_FORBIDDEN"):
+    sys.stderr.write('Error from server (Forbidden): nodes is forbidden: User "x" cannot list resource "nodes"\n')
+    sys.exit(1)
 if "--raw=/readyz" in j:
     out("ok", 1 if os.environ.get("MOCK_READYZ_FAIL") else 0)
 if os.environ.get("API_NS") == "down" and "namespace" in j and "break-fix-app" in j and "create configmap" not in j:
@@ -191,7 +208,7 @@ web_ready = no_probe or probe_path in ("/", "/index.html")
 
 # nodes (lib.sh safety checks and other_worker_node)
 if "get nodes -l" in j and "!node-role" in j:
-    out("node02 True\n")
+    out("node01 True\nnode02 True\n")
 if "get nodes -l node-role.kubernetes.io/control-plane -o name" in j:
     out("node/controlplane\n")
 if "get nodes -l" in j:
@@ -237,6 +254,12 @@ if "component=kube-scheduler" in j:
 if a[:4] == ["-n", "default", "get", "pod"] and "spec.nodeName" in j:
     if not os.path.exists(os.path.join(PODS, a[4])):
         sys.exit(1)
+    if os.environ.get("MOCK_PLACEMENT_LOST"):
+        seen = os.path.join(S, "placement-read")
+        if os.path.exists(seen):
+            refused()
+        open(seen, "w").close()
+        out("")
     out("node02" if sched_ok and not os.environ.get("MOCK_NOT_SCHEDULED") else "")
 if "get deployment web --ignore-not-found -o name" in j:
     out("" if os.path.exists(os.path.join(S, "no-workload")) else "deployment.apps/web\n")
@@ -246,6 +269,11 @@ if "get pods -l app=web" in j and "PodScheduled" in j:
 # namespace break-fix-app
 if a[:2] == ["create", "-f"]:
     doc = sys.stdin.read()
+    if doc.startswith("{"):  # a pod in JSON (Lab 9's check)
+        pod = json.loads(doc)
+        assert pod["kind"] == "Pod" and "app" not in pod["metadata"]["labels"]
+        open(os.path.join(PODS, pod["metadata"]["name"]), "w").write(pod["metadata"]["labels"]["k8s-break-fix-lab/probe"])
+        out("")
     if "kind: Service" in doc:  # the shared workload: Deployment, Service, Pod
         if os.environ.get("MOCK_APPLY_FAIL"):
             open(NOWL, "w").close()
@@ -366,6 +394,8 @@ if "break-fix-net" in j and "exec" in j and "wget" in j and vxlan_dropped:
     sys.exit(1)
 if "break-fix-net" in j and "exec" in j:
     out("ok", 1 if os.environ.get("MOCK_PARTIAL_OK") and "wget" in j else 0)
+if "break-fix-net" in j and "podIP" in j and os.environ.get("MOCK_POD_IP_FAIL"):
+    refused()
 if "break-fix-net" in j and "podIP" in j:
     out("10.244.9.9")
 if "get pod client" in j:
@@ -395,6 +425,12 @@ if "exec client" in j:
     # Lab 10: no kube-proxy on the client's node (node01) -> no rules for web.
     if "nslookup web.break-fix-app.svc.cluster.local 10.244.0.3" in j and os.environ.get("MOCK_DNS_STALE"):
         out("Server:\t\t10.244.0.3\nAddress:\t10.244.0.3:53\n\n** server can't find web.break-fix-app.svc.cluster.local: NXDOMAIN\n", 1)
+    if j.endswith("nslookup web.break-fix-app.svc.cluster.local") and os.environ.get("MOCK_NSLOOKUP"):
+        wrong = os.environ["MOCK_NSLOOKUP"] == "wrong"
+        out("Server:\t\t10.96.0.10\nAddress:\t10.96.0.10:53\n\nName:\tweb.break-fix-app.svc.cluster.local\nAddress: %s\n" % ("10.107.223.13" if wrong else "10.107.223.132"), 0 if wrong else 1)
+    if "http://web/" in j and os.environ.get("MOCK_WEB_DOWN_ONLY"):
+        sys.stderr.write("wget: can't connect to remote host (10.107.223.132): Connection refused\n")
+        sys.exit(1)
     if "nslookup web.break-fix-app.svc.cluster.local" in j:
         out("Server:\t\t10.96.0.10\nAddress:\t10.96.0.10:53\n\nName:\tweb.break-fix-app.svc.cluster.local\nAddress: 10.107.223.132\n")
     if "node01" in excluded and "wget" in j:
@@ -463,6 +499,17 @@ if "break-fix-runtime-check" in j and a[:2] == ["get", "pod"]:
         sys.stderr.write("The connection to the server was refused\n")
         sys.exit(1)
     out(os.environ.get("MOCK_POD_STATE", "Running/True"))
+if "break-fix-template-check" in j and os.environ.get("MOCK_FRESH_POD"):
+    if "wait pod" in j:
+        sys.stderr.write("error: timed out waiting for the condition\n")
+        sys.exit(1)
+    if os.environ["MOCK_FRESH_POD"] == "unreadable":
+        refused()
+    out(a[4] + "/False")
+if "break-fix-template-check" in j and "wait pod" in j:
+    out("")
+if "get deployment web -o json" == j[len("-n break-fix-app "):]:
+    out(json.dumps({"spec": {"template": {"metadata": {"labels": {"app": "web"}}, "spec": {"containers": []}}}}))
 if "rollout" in j or (a and a[0] == "wait"):
     out("")
 
@@ -536,7 +583,7 @@ if "patch service web" in j:  # merge or strategic
 if "get service web" in j and ".spec.selector" in j:
     out(("1|" if "resourceVersion" in j else svc_uid + "|" if "metadata.uid" in j else "") + '{"app":"%s"}' % selector, EVIDENCE_RC)
 if "get service/web" in j and "go-template" in j:
-    out("app=%s\n" % selector)
+    out("app=%s\n" % selector + (os.environ["MOCK_EXTRA_SELECTOR"] + "\n" if "MOCK_EXTRA_SELECTOR" in os.environ else ""))
 if "get deployment/web" in j and "go-template" in j:
     out("app=web\n")
 if "get service web" in j and "targetPort" in j:
@@ -653,6 +700,8 @@ if "get deployment web" in j and "updatedReplicas" in j and os.environ.get("MOCK
     out("%d/%d//2/2" % (replicas, replicas))
 if "get deployment web" in j and "updatedReplicas" in j:
     out("%d/%d/%d/2/2" % (replicas, replicas, web_up) if web_ready else "1/1//2/2")
+if "get deployment web" in j and "containerPort" in j and os.environ.get("MOCK_NO_PORTS"):
+    out("")
 if "get deployment web" in j and "containerPort" in j:
     out("%s=80\n" % os.environ.get("MOCK_PORT_NAME", "") if "range" in j else "80")
 if "service-name=web" in j and "ports[0].port" in j:

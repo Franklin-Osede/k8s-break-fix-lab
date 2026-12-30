@@ -7,7 +7,7 @@
 #   3. the kube-proxy DaemonSet schedules a pod on every node and all of them
 #      are updated and ready, so the fix also holds for future Services and
 #      every node.
-# Usage: ./verify.sh [--once] [node]   (default node: node01)
+# Usage: ./verify.sh [--once] [node]   (default: the node of the active injection, else node01)
 #   --once  observe once and answer now, no waiting. Used by selftest.sh.
 # Env:   VERIFY_TIMEOUT=<seconds>  total time to wait (default 120)
 # Exit:  0 recovered | 1 not fixed | 2 connection/setup error
@@ -19,7 +19,7 @@ if [[ "${1:-}" == "--once" ]]; then
   ONCE=1
   shift
 fi
-NODE="${1:-node01}"
+NODE="${1:-}"
 TIMEOUT="${VERIFY_TIMEOUT:-120}"
 INTERVAL=5
 NS="break-fix-app"
@@ -36,6 +36,7 @@ require_lab_context
 # One lab operation at a time: no inject or reset can start while this looks at
 # the cluster (reset.sh and selftest.sh already hold the lock).
 lab_lock
+resolve_node "$SCENARIO" "$NODE"
 
 require_scenario_namespace "$NS" "$SCENARIO"
 
@@ -96,9 +97,12 @@ while true; do
   # gets to finish the stability run.
   if ((SECONDS >= deadline && passes == 0)); then
     [[ "$reach" == ok ]] || require_client_exec "$NS"
-    printf 'NOT FIXED: client %s; kube-proxy on %s: %s; kube-proxy DaemonSet: %s of %s nodes scheduled, %s ready.\n' \
-      "${reach/#ok/reaches http://web}" "$NODE" "${here:-no pod}" \
-      "${desired:-?}" "$total" "${ds_ready:-0}"
+    # Symptoms only: which component is wrong is the learner's question.
+    if [[ "$reach" == ok ]]; then
+      printf 'NOT FIXED: client reaches http://web now, but the fix does not hold on every node or for Services created later.\n'
+    else
+      printf 'NOT FIXED: client %s.\n' "$reach"
+    fi
     exit 1
   fi
   sleep "$INTERVAL"

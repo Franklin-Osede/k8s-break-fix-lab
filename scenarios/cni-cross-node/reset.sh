@@ -4,10 +4,10 @@
 # inject.sh added (recorded port + its unique comment), deletes the namespace only if
 # this scenario created it (label check) and waits for that, then runs verify.sh.
 # Exit code: that of verify.sh (0 healthy, 1 not healthy, 2 error).
-# Usage: K8S_BREAK_FIX_LAB=1 ./reset.sh [node]   (default node: node01)
+# Usage: K8S_BREAK_FIX_LAB=1 ./reset.sh [node]   (default: the node of the active injection, else node01)
 set -euo pipefail
 
-NODE="${1:-node01}"
+NODE="${1:-}"
 NS="break-fix-app"
 SCENARIO="cni-cross-node"
 TIMEOUT="${RESET_TIMEOUT:-120}"
@@ -18,6 +18,7 @@ source "${SCRIPT_DIR}/../../scripts/lib.sh"
 
 require_lab_switch
 require_lab_context
+resolve_node "$SCENARIO" "$NODE"
 require_worker_node "$NODE"
 
 # The record is "<port> <mark>"; the mark is the rule's comment, unique to each

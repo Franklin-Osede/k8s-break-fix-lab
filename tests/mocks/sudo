@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# The suite never becomes root. Without this, a script that thinks it runs on
+# its target node would use the real sudo of the machine running the tests. A
+# case that needs sudo puts its own sandboxed one first in PATH.
+echo "fake sudo: refused (the regression tests never run as root): $*" >&2
+exit 1

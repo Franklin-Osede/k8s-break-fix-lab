@@ -161,4 +161,4 @@ until endpoints_on_broken_port && client_gets_page "$NS" "$web_ip" &&
 done
 
 state_write "$SCENARIO" "$NODE" active
-log "Injection complete: the web Service sends traffic to port ${BROKEN_PORT}, where nothing listens."
+log "Injection complete. Check your fix with ./verify.sh, or give up with ./reset.sh."

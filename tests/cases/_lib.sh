@@ -21,6 +21,17 @@ seed_corefile() {
   ORIG_SHA="$(corefile_sha)"
 }
 corefile_sha() { sha256sum <"$MOCK_STATE/Corefile" | awk '{print $1}'; }
+# The label value lib.sh gives the namespace of a scenario.
+scenario_label_of() { printf 's-%s' "$(printf '%s' "$1" | sha256sum | cut -c1-12)"; }
+# As if inject.sh had finished: the state, and for the client/web scenarios the
+# namespace with its label and recorded UID. No cluster change is made.
+seed_active() { # <scenario> [node]
+  mkdir -p "$HOME/.k8s-break-fix"
+  printf 'scenario=%s\nnode=%s\ntimestamp=x\nstatus=active\n' "$1" "${2:-node01}" >"$STATE_FILE"
+  case "$1" in kubelet-* | containerd-down | kube-apiserver-misconfig) return 0 ;; esac
+  scenario_label_of "$1" >"$MOCK_STATE/ns"
+  echo uid-ns-1 >"$HOME/.k8s-break-fix/namespace-uid"
+}
 state_status() { sed -n 's/^status=//p' "$STATE_FILE" 2>/dev/null; }
 
 ok() { printf 'ok: %s\n' "$*"; }

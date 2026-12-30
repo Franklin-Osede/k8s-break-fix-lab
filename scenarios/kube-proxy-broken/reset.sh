@@ -11,11 +11,11 @@
 #   3. Without the namespace, wait until kube-proxy is back on [node].
 # Exit code: that of verify.sh (0 healthy, 1 not healthy, 2 error), or 0/1 for
 # the kube-proxy check when there is no workload to verify.
-# Usage: K8S_BREAK_FIX_LAB=1 ./reset.sh [node]   (default node: node01)
+# Usage: K8S_BREAK_FIX_LAB=1 ./reset.sh [node]   (default: the node of the active injection, else node01)
 set -euo pipefail
 
 SCENARIO="kube-proxy-broken"
-NODE="${1:-node01}"
+NODE="${1:-}"
 NS="break-fix-app"
 TIMEOUT="${RESET_TIMEOUT:-120}"
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -27,6 +27,7 @@ source "${DIR}/lib-kube-proxy.sh"
 
 require_lab_switch
 require_lab_context
+resolve_node "$SCENARIO" "$NODE"
 
 # 1. The DaemonSet. A failed read is an error, never "no affinity". The
 # affinity is removed only if the DaemonSet carries the mark this lab recorded,

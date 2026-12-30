@@ -116,7 +116,8 @@ diagnose() {
 }
 
 fix() {
-  local fixed patch
+  local fixed patch cluster_ip
+  cluster_ip="$(kubectl -n "$NS" get service web -o jsonpath='{.spec.clusterIP}')"
   step F01 "Fix the typo"
   # Build the patch in files, so the transcript shows a short command.
   fixed="${RUN_DIR}/Corefile.fixed"
@@ -147,7 +148,7 @@ fix() {
 
   step F03 "Verify"
   run --retry 10 "kubectl -n $NS exec client -- nslookup ${FQDN}"
-  expect_ok "the full Service name resolves"
+  expect_out "^Address:[[:space:]]+${cluster_ip//./\\.}\$" "the full Service name resolves to the ClusterIP"
   run --retry 5 "kubectl -n $NS exec client -- wget -qO- -T 3 web | grep title"
   expect_out "Welcome to nginx" "client reaches http://web by name"
 }

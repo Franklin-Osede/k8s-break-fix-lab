@@ -183,7 +183,7 @@ EOF
 }
 
 cmd_snapshot() {
-  local name="${1:-}" vm
+  local name="${1:-}" vm taken=""
   require_snapshot_name "$name"
   require_all_vms
 
@@ -199,16 +199,17 @@ cmd_snapshot() {
   for vm in "${VMS[@]}"; do
     log "Snapshotting ${vm} as '${name}'."
     if ! multipass snapshot --name "$name" "$vm"; then
-      multipass start "${VMS[@]}" || true
-      die "Snapshot of ${vm} failed; VMs restarted."
+      multipass start "${VMS[@]}" || log "The VMs could not be started again."
+      die "Snapshot of ${vm} failed, so '${name}' is incomplete: taken on ${taken:-no VM}. Delete those before using that name again (multipass delete --purge <vm>.${name})."
     fi
+    taken+="${taken:+, }${vm}"
   done
   log "Starting VMs."
   multipass start "${VMS[@]}"
 }
 
 cmd_restore() {
-  local name="${1:-}" vm
+  local name="${1:-}" vm restored=""
   require_snapshot_name "$name"
   require_all_vms
 
@@ -223,9 +224,10 @@ cmd_restore() {
     log "Restoring ${vm} to '${name}'."
     # --destructive: discard the current state without taking another snapshot.
     if ! multipass restore --destructive "${vm}.${name}"; then
-      multipass start "${VMS[@]}" || true
-      die "Restore of ${vm} failed; VMs restarted."
+      # Never boot a mixed cluster: some nodes from the snapshot, others not.
+      die "Restore of ${vm} failed. Restored so far: ${restored:-none}. All VMs are left stopped, because starting them now would mix two points in time. Run the same restore again."
     fi
+    restored+="${restored:+, }${vm}"
   done
   log "Starting VMs."
   multipass start "${VMS[@]}"

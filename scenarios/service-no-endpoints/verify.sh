@@ -6,7 +6,7 @@
 #   3. the fix survives a rollout: every key=value of the Service selector is
 #      in the Deployment's pod template labels. Relabelling the running pod by
 #      hand makes 1 and 2 pass, but the next pod would not match.
-# Usage: ./verify.sh [--once] [node]   (default node: node01; kept for a common interface)
+# Usage: ./verify.sh [--once] [node]   (default: the node of the active injection)
 #   --once  observe once and answer now, no waiting. Used by selftest.sh.
 # Env:   VERIFY_TIMEOUT=<seconds>  total time to wait (default 60)
 # Exit:  0 recovered | 1 not fixed | 2 connection/setup error
@@ -18,7 +18,7 @@ if [[ "${1:-}" == "--once" ]]; then
   ONCE=1
   shift
 fi
-NODE="${1:-node01}"
+NODE="${1:-}"
 TIMEOUT="${VERIFY_TIMEOUT:-60}"
 INTERVAL=5
 NS="break-fix-app"
@@ -32,6 +32,7 @@ require_lab_context
 # One lab operation at a time: no inject or reset can start while this looks at
 # the cluster (reset.sh and selftest.sh already hold the lock).
 lab_lock
+resolve_node "$SCENARIO" "$NODE"
 
 require_scenario_namespace "$NS" "$SCENARIO"
 for obj in deployment/web service/web pod/client; do
@@ -40,11 +41,6 @@ for obj in deployment/web service/web pod/client; do
     exit 2
   }
 done
-
-# Prints a map as sorted key=value lines.
-map_lines() {
-  kubectl -n "$NS" get "$1" -o go-template="{{range \$k, \$v := ${2}}}{{\$k}}={{\$v}}{{\"\\n\"}}{{end}}" | sort
-}
 
 passes=0
 need=2
@@ -65,14 +61,13 @@ while true; do
   fi
   ready="$(grep -c '^true$' <<<"$slices" || true)"
 
-  durable=no
-  if ! selector="$(map_lines service/web .spec.selector)" ||
-    ! template="$(map_lines deployment/web .spec.template.metadata.labels)"; then
+  durable=yes
+  look=0
+  web_selector_survives "$NS" || look=$?
+  ((look == 0)) || durable=no
+  if ((look == 2)); then
     printf 'ERROR: cannot read the web Service or Deployment.\n' >&2
     exit 2
-  fi
-  if [[ -n "$selector" ]] && ! grep -qvxF -f <(printf '%s\n' "$template") <<<"$selector"; then
-    durable=yes
   fi
 
   if [[ "$reach" == ok && "$ready" -gt 0 && "$durable" == yes ]]; then

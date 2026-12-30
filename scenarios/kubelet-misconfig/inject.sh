@@ -38,7 +38,8 @@ state_write "$SCENARIO" "$NODE" injecting
 #   5. restart the kubelet so it reads the broken config.
 # Remote exit codes: 0 ok | 3 field not found | 4 config already broken
 #                    5 records of an earlier injection exist (run reset.sh first,
-#                      so its saved original config is never overwritten).
+#                      so its saved original config is never overwritten)
+#                    6 config.yaml changed meanwhile (kept; nothing broken).
 rc=0
 lab_ssh "$NODE" 'sudo -n bash -s' <<'REMOTE' || rc=$?
 set -euo pipefail
@@ -55,17 +56,24 @@ current="$(awk '$1 == "clientCAFile:" {print $2; exit}' "$CONFIG")"
 mkdir -p "$DIR"
 chmod 700 "$DIR"
 broken="${current}x"
-cp -a "$CONFIG" "$NEW"
-sed -i "s|^\([[:space:]]*clientCAFile:[[:space:]]*\).*\$|\1${broken}|" "$NEW"
-grep -q "clientCAFile: ${broken}\$" "$NEW" || { rm -f "$NEW"; echo "edit did not apply" >&2; exit 3; }
-
+# Both files come from ONE copy, and it is compared with the live file again right
+# before the swap, so an edit made meanwhile is kept.
 cp -a "$CONFIG" "$DIR/config.yaml.orig.tmp"
+cp -a "$DIR/config.yaml.orig.tmp" "$NEW"
+sed -i "s|^\([[:space:]]*clientCAFile:[[:space:]]*\).*\$|\1${broken}|" "$NEW"
+grep -q "clientCAFile: ${broken}\$" "$NEW" || { rm -f "$NEW" "$DIR/config.yaml.orig.tmp"; echo "edit did not apply" >&2; exit 3; }
+
 mv -fT "$DIR/config.yaml.orig.tmp" "$DIR/config.yaml.orig"
 sha256sum "$NEW" | awk '{print $1}' >"$DIR/injected.sha256.tmp"
 mv -fT "$DIR/injected.sha256.tmp" "$DIR/injected.sha256"
 date -u '+%Y-%m-%d %H:%M:%S UTC' >"$DIR/swapped_at.tmp"
 mv -fT "$DIR/swapped_at.tmp" "$DIR/swapped_at"
 
+cmp -s "$CONFIG" "$DIR/config.yaml.orig" || {
+  rm -f "$NEW" "$DIR/injected.sha256" "$DIR/config.yaml.orig" "$DIR/swapped_at"
+  echo "config.yaml changed meanwhile" >&2
+  exit 6
+}
 mv -fT "$NEW" "$CONFIG"
 systemctl restart kubelet
 REMOTE
@@ -87,16 +95,15 @@ recorded="$(cat /var/lib/k8s-break-fix/kubelet-misconfig/injected.sha256)"
 [[ -n "$live" && "$live" == "$recorded" ]]
 CHECK
 }
-log "Config changed on ${NODE}; waiting up to ${TIMEOUT}s for the node to become NotReady."
+log "${NODE} changed; waiting up to ${TIMEOUT}s for the node to become NotReady."
 deadline=$((SECONDS + TIMEOUT))
 while ((SECONDS < deadline)); do
   sleep "$INTERVAL"
-  kubelet_state="$(lab_ssh "$NODE" 'systemctl is-active kubelet' 2>/dev/null || true)"
   # NotReady alone could have another cause: the config must (still) be the
   # injected one. A failed read of either is no evidence.
-  if ready="$(node_not_ready_status "$NODE")" && config_is_injected; then
+  if node_not_ready_status "$NODE" >/dev/null && config_is_injected; then
     state_write "$SCENARIO" "$NODE" active
-    log "Injection complete on ${NODE} (kubelet: ${kubelet_state:-unknown}, Ready: ${ready})."
+    log "Injection complete. Check your fix with ./verify.sh, or give up with ./reset.sh."
     exit 0
   fi
 done

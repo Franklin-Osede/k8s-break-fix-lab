@@ -6,10 +6,13 @@ Preparation, before the timer:
 
 ```bash
 kubectl get crd bundles.trust.cert-manager.io
+kubectl get namespaces -l trust=company
 kubectl -n "$NS" create -f setup/21b.yaml
-kubectl create namespace "$NS-app"
-kubectl label namespace "$NS-app" trust=company
+kubectl create namespace "$NS-app" &&
+  kubectl label namespace "$NS-app" trust=company
 ```
+
+The first command must find nothing, and no namespace may have the label yet. If the app namespace already exists, stop: it is not yours.
 
 The operator trust-manager copies certificates to the namespaces that need them. Its chart is oci://quay.io/jetstack/charts/trust-manager.
 

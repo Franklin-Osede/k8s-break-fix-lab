@@ -158,4 +158,4 @@ until no_ready_endpoints && client_gets_page "$NS" "$web_ip" &&
 done
 
 state_write "$SCENARIO" "$NODE" active
-log "Injection complete: the web Service selector matches no pod, so it has no endpoints."
+log "Injection complete. Check your fix with ./verify.sh, or give up with ./reset.sh."

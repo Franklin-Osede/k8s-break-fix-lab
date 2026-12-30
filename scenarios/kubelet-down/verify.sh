@@ -2,7 +2,7 @@
 # Checks whether the kubelet-down scenario has been fixed.
 # Both must be true: the kubelet service is active on the node, and the node
 # is Ready. Ready alone is not enough: it lags behind the kubelet by ~40s.
-# Usage: ./verify.sh [--once] [node]   (default node: node01)
+# Usage: ./verify.sh [--once] [node]   (default: the node of the active injection, else node01)
 #   --once  observe once and answer now, no waiting. Used by selftest.sh.
 # Env:   VERIFY_TIMEOUT=<seconds>  how long to wait for recovery (default 60)
 # Exit:  0 recovered | 1 not fixed | 2 connection/permission error
@@ -14,7 +14,7 @@ if [[ "${1:-}" == "--once" ]]; then
   ONCE=1
   shift
 fi
-NODE="${1:-node01}"
+NODE="${1:-}"
 TIMEOUT="${VERIFY_TIMEOUT:-60}"
 INTERVAL=5
 
@@ -28,6 +28,7 @@ require_lab_context
 # One lab operation at a time: no inject or reset can start while this looks at
 # the cluster (reset.sh and selftest.sh already hold the lock).
 lab_lock
+resolve_node "$SCENARIO" "$NODE"
 
 deadline=$((SECONDS + TIMEOUT))
 ((ONCE == 1)) && deadline=$SECONDS

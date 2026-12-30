@@ -67,7 +67,7 @@ fail() {
 # 1. The workload: same shape as the other scenarios of this family.
 # The namespace first, exclusively: never adopt one that already exists.
 create_owned_namespace "$NS" "$SCENARIO" || fail "Could not create namespace ${NS} (it may already exist)."
-kubectl apply -f - >/dev/null <<YAML || fail "Could not create the workload."
+kubectl create -f - >/dev/null <<YAML || fail "Could not create the workload."
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -163,7 +163,7 @@ read_corefile "$LIVE" || fail "Cannot read the CoreDNS ConfigMap after the patch
 # Running CoreDNS pods would ignore an invalid Corefile (their reload plugin
 # keeps the last good one). Replacing them makes the new config take effect:
 # the new pods fail to parse it and crash.
-kubectl -n kube-system delete pod -l k8s-app=kube-dns --wait=false >/dev/null ||
+kubectl -n kube-system delete pod -l 'k8s-app=kube-dns,pod-template-hash' --wait=false >/dev/null ||
   fail "Could not replace the CoreDNS pods."
 
 # Confirm the break itself, not only its symptom: no ready endpoints behind
@@ -187,7 +187,7 @@ until dns_endpoints_gone && coredns_crashed; do
   ((SECONDS < deadline)) || fail "CoreDNS did not start crashing on the broken Corefile within ${TIMEOUT}s."
   sleep 3
 done
-log "CoreDNS is crashing on the broken Corefile and kube-dns has no ready endpoints."
+log "The change has taken effect; confirming the symptom."
 
 # 4. Only mark the scenario active on evidence that only the name fails: wget
 #    ran in the client and could not resolve "web", while the ClusterIP answers,
@@ -203,4 +203,4 @@ done
 
 rm -f "$LIVE"
 state_write "$SCENARIO" "$NODE" active
-log "Injection complete: CoreDNS cannot parse its Corefile, so cluster names do not resolve."
+log "Injection complete. Check your fix with ./verify.sh, or give up with ./reset.sh."

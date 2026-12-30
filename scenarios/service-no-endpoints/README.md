@@ -10,7 +10,7 @@ Task: from `client`, restore access to `http://web`.
 ## Goal
 
 Make `http://web` answer from `client` again, with a fix that survives the `web` pods
-being recreated by their Deployment. Do not delete the namespace or restore a snapshot.
+being recreated by their Deployment, also by a new rollout. Do not delete the namespace or restore a snapshot.
 
 ## Run
 
@@ -24,3 +24,6 @@ export K8S_BREAK_FIX_LAB=1
 `inject.sh` refuses to start while the namespace `break-fix-app` exists. After a manual
 fix and `scripts/random.sh check`, run `scripts/random.sh reset` (or `./reset.sh`) to
 remove it. `reset.sh` deletes the namespace only if this scenario created it.
+
+If your last edit is wrong too, `reset.sh` keeps the namespace. To give up and discard your
+changes, run it with `K8S_BREAK_FIX_ABANDON=1`.

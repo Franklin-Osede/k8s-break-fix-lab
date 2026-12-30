@@ -49,7 +49,7 @@ fail() {
 # 1. The workload: web on the other worker, client on the target node.
 # The namespace first, exclusively: never adopt one that already exists.
 create_owned_namespace "$NS" "$SCENARIO" || fail "Could not create namespace ${NS} (it may already exist)."
-kubectl apply -f - >/dev/null <<YAML || fail "Could not create the workload."
+kubectl create -f - >/dev/null <<YAML || fail "Could not create the workload."
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -170,7 +170,6 @@ REMOTE
 )" || rc=$?
 
 ((rc == 0)) || fail "Injection failed on ${NODE} (exit ${rc})."
-port="${record%% *}"
 mark="${record#* }"
 
 # Returns 0 if the firewall of NODE was read and has the rule with our mark.
@@ -190,4 +189,4 @@ until client_error_is "$NS" "$WEB_IP" "wget: download timed out" && rule_present
 done
 
 state_write "$SCENARIO" "$NODE" active
-log "Injection complete on ${NODE}: inbound VXLAN (UDP ${port}) is dropped there, so pod traffic between ${NODE} and other nodes fails in both directions."
+log "Injection complete. Check your fix with ./verify.sh, or give up with ./reset.sh."

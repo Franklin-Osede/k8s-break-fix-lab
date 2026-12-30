@@ -6,21 +6,21 @@ Preparation, before the timer:
 
 ```bash
 kubectl -n "$NS" create -f setup/13b.yaml
-kubectl create namespace "$NS-partner"
-kubectl label namespace "$NS-partner" access=partner
-kubectl -n "$NS-partner" create -f setup/13b-partner.yaml
+kubectl create namespace "$NS-partner" &&
+  kubectl label namespace "$NS-partner" access=partner &&
+  kubectl -n "$NS-partner" create -f setup/13b-partner.yaml
 kubectl -n "$NS" wait --for=condition=Ready pod --all --timeout=120s
 kubectl -n "$NS-partner" wait --for=condition=Ready pod --all --timeout=120s
 ```
 
-Your namespace has pods api (app=api), with a Service of the same name, and worker (app=worker). The partner namespace has pods caller (role=caller) and guest (role=guest).
+If the partner namespace already exists, stop: it is not yours. Your namespace has pods api (app=api), with a Service of the same name, and worker (app=worker). The partner namespace has pods caller (role=caller) and guest (role=guest).
 
 Create NetworkPolicies only in your namespace, so that:
 
 1. Pod api accepts TCP 80 from worker, and from pods with role=caller in any namespace labelled access=partner. It accepts nothing else.
 2. Pod worker can reach api on TCP 80 and send DNS queries to the CoreDNS pods, over UDP and TCP. It can reach nothing else.
 
-Do not change pods, labels or namespaces.
+Traffic between a pod and its own node, or from a pod to itself, is not governed by policies. Do not change pods, labels or namespaces.
 
 <details><summary>Check after the timer</summary>
 

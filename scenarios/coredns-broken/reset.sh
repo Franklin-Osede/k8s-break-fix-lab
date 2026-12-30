@@ -11,11 +11,11 @@
 #     (only if it passed) deletes the namespace and waits for that.
 # Exit code: that of verify.sh when the namespace existed; otherwise 0, or 1 if
 # the Corefile was left in an unexpected state.
-# Usage: K8S_BREAK_FIX_LAB=1 ./reset.sh [node]   (default node: node01)
+# Usage: K8S_BREAK_FIX_LAB=1 ./reset.sh [node]   (default: the node of the active injection, else node01)
 set -euo pipefail
 
 SCENARIO="coredns-broken"
-NODE="${1:-node01}"
+NODE="${1:-}"
 NS="break-fix-app"
 TIMEOUT="${RESET_TIMEOUT:-120}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -27,6 +27,7 @@ source "${SCRIPT_DIR}/lib-coredns.sh"
 
 require_lab_switch
 require_lab_context
+resolve_node "$SCENARIO" "$NODE"
 
 DIR="${STATE_DIR}/${SCENARIO}"
 ORIG="${DIR}/Corefile.orig"

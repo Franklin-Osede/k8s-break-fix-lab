@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# A name no fake node has, so lab_on_node always goes through the fake ssh, even
+# when the suite runs on a machine called controlplane.
+echo mock-host

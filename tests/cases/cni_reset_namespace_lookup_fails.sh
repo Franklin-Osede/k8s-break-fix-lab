@@ -5,7 +5,7 @@
 source "$(dirname "$0")/_lib.sh"
 mkdir -p "$HOME/.k8s-break-fix"
 printf 'scenario=cni-cross-node\nnode=node01\ntimestamp=x\nstatus=active\n' >"$HOME/.k8s-break-fix/state"
-printf 'cni-cross-node' >"$MOCK_STATE/ns"   # the scenario's namespace exists
+scenario_label_of cni-cross-node >"$MOCK_STATE/ns"   # the scenario's namespace exists
 rc=0; API_NS=down "$R/scenarios/cni-cross-node/reset.sh" || rc=$?
 expect_eq "$rc" 2 "reset exits 2"
 expect_ne "$(state_status)" recovered "state is not recovered"

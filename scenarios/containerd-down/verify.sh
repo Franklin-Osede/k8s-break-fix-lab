@@ -3,7 +3,7 @@
 # The node being Ready is not enough: containers that were already running can
 # survive a containerd outage. So this also checks that the runtime answers and
 # that a NEW pod can start on the node.
-# Usage: ./verify.sh [--once] [node]   (default node: node01)
+# Usage: ./verify.sh [--once] [node]   (default: the node of the active injection, else node01)
 #   --once  observe the node once and answer now, no waiting. Used by selftest.sh.
 # Env:   VERIFY_TIMEOUT=<seconds>  total time to wait (default 120)
 # Exit:  0 recovered | 1 not fixed | 2 connection/permission error
@@ -15,7 +15,7 @@ if [[ "${1:-}" == "--once" ]]; then
   ONCE=1
   shift
 fi
-NODE="${1:-node01}"
+NODE="${1:-}"
 TIMEOUT="${VERIFY_TIMEOUT:-120}"
 INTERVAL=5
 # The test pod gets a unique name and a label with this run's ID. It is created
@@ -34,6 +34,7 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/lib.sh"
 # lock; a standalone run, e.g. "random.sh check", takes it here).
 require_lab_context
 lab_lock
+resolve_node "$SCENARIO" "$NODE"
 
 # Test pods left by an earlier check whose cleanup failed or was interrupted.
 delete_recorded_probes || {
@@ -53,11 +54,15 @@ while true; do
     printf 'ERROR: cannot read node %s: %s\n' "$NODE" "$ready" >&2
     exit 2
   fi
-  if ! services="$(lab_ssh "$NODE" 'echo "$(systemctl is-active containerd) $(systemctl is-active kubelet) $(sudo -n crictl info >/dev/null 2>&1 && echo cri-ok || echo cri-down)"' 2>&1)"; then
+  if ! services="$(lab_ssh "$NODE" 'echo "$(systemctl is-active containerd) $(systemctl is-active kubelet) $(if ! sudo -n true 2>/dev/null; then echo no-sudo; elif sudo -n crictl info >/dev/null 2>&1; then echo cri-ok; else echo cri-down; fi)"' 2>&1)"; then
     printf 'ERROR: cannot reach node %s over ssh: %s\n' "$NODE" "$services" >&2
     exit 2
   fi
   read -r containerd kubelet cri <<<"$services"
+  if [[ "$cri" == no-sudo ]]; then
+    printf 'ERROR: passwordless sudo does not work on %s, so the runtime cannot be checked.\n' "$NODE" >&2
+    exit 2
+  fi
 
   if [[ "$ready" == "True" && "$containerd" == "active" && "$kubelet" == "active" && "$cri" == "cri-ok" ]]; then
     break

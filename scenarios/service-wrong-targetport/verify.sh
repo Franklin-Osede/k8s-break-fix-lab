@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
 # Checks whether the service-wrong-targetport scenario has been fixed.
-# Three conditions, all required, twice in a row:
+# Four conditions, all required, twice in a row:
 #   1. from client, http://web returns the nginx page,
 #   2. the Service has at least one ready endpoint,
 #   3. the Service's targetPort is a port the Deployment's container declares,
 #      by number or by name, so the fix is in the Service and survives new pods.
-# Usage: ./verify.sh [--once] [node]   (default node: node01; kept for a common interface)
+#      Declaring ports is optional in Kubernetes: if the container declares none,
+#      a number that works is accepted,
+#   4. the Service selector matches the Deployment's pod template, so pods created
+#      later get the traffic too.
+# Usage: ./verify.sh [--once] [node]   (default: the node of the active injection)
 #   --once  observe once and answer now, no waiting. Used by selftest.sh.
 # Env:   VERIFY_TIMEOUT=<seconds>  total time to wait (default 60)
 # Exit:  0 recovered | 1 not fixed | 2 connection/setup error
@@ -17,7 +21,7 @@ if [[ "${1:-}" == "--once" ]]; then
   ONCE=1
   shift
 fi
-NODE="${1:-node01}"
+NODE="${1:-}"
 TIMEOUT="${VERIFY_TIMEOUT:-60}"
 INTERVAL=5
 NS="break-fix-app"
@@ -31,6 +35,7 @@ require_lab_context
 # One lab operation at a time: no inject or reset can start while this looks at
 # the cluster (reset.sh and selftest.sh already hold the lock).
 lab_lock
+resolve_node "$SCENARIO" "$NODE"
 
 require_scenario_namespace "$NS" "$SCENARIO"
 for obj in deployment/web service/web pod/client; do
@@ -69,14 +74,21 @@ while true; do
   while IFS='=' read -r pname pnumber; do
     [[ -n "$target" && ("$target" == "$pnumber" || "$target" == "$pname") ]] && durable=yes
   done <<<"$declared"
-  declared="$(tr '\n' ' ' <<<"$declared" | sed 's/ *$//; s/\(^\| \)=/\1/g')"
+  [[ -z "$declared" && "$target" =~ ^[0-9]+$ ]] && durable=yes
+  look=0
+  web_selector_survives "$NS" || look=$?
+  ((look == 0)) || durable=no
+  if ((look == 2)); then
+    printf 'ERROR: cannot read the web Service or Deployment.\n' >&2
+    exit 2
+  fi
 
   if [[ "$reach" == ok && "$ready" -gt 0 && "$durable" == yes ]]; then
     passes=$((passes + 1))
     if ((passes >= need)); then
       # Still the same namespace after all that waiting?
       require_scenario_namespace "$NS" "$SCENARIO"
-      printf 'RECOVERED: client reaches http://web, the Service has %s ready endpoint(s), and its targetPort (%s) is a container port.\n' "$ready" "$target"
+      printf 'RECOVERED: client reaches http://web, the Service has %s ready endpoint(s), and new web pods will get its traffic.\n' "$ready"
       state_mark_recovered "$SCENARIO" "$NODE"
       exit 0
     fi
@@ -90,9 +102,9 @@ while true; do
   if ((SECONDS >= deadline && passes == 0)); then
     [[ "$reach" == ok ]] || require_client_exec "$NS"
     if [[ "$reach" == ok && "$ready" -gt 0 ]]; then
-      printf 'NOT FIXED: client reaches http://web, but the Service targetPort (%s) is not a container port (%s).\n' "$target" "$declared"
+      printf 'NOT FIXED: client reaches http://web, but the fix would not hold for new web pods.\n'
     else
-      printf 'NOT FIXED: client cannot reach http://web (ready endpoints: %s, targetPort: %s, container port: %s).\n' "$ready" "$target" "$declared"
+      printf 'NOT FIXED: client cannot reach http://web (ready endpoints: %s).\n' "$ready"
     fi
     exit 1
   fi

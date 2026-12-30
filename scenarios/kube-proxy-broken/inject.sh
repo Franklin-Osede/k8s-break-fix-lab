@@ -66,7 +66,7 @@ kubectl -n kube-system patch daemonset kube-proxy --type json \
   -p "$(add_affinity_patch "$NODE" "$owner_id" "$DS_RV")" >/dev/null ||
   fail "Could not patch the kube-proxy DaemonSet (did it change since it was read?)."
 
-log "kube-proxy DaemonSet patched; waiting up to ${TIMEOUT}s for its pod on ${NODE} to go away."
+log "Waiting up to ${TIMEOUT}s for the change to take effect."
 deadline=$((SECONDS + TIMEOUT))
 while true; do
   if ready="$(kube_proxy_ready_on "$NODE" 2>/dev/null)" && [[ -z "$ready" ]]; then break; fi
@@ -78,7 +78,7 @@ kubectl -n kube-system rollout status daemonset/kube-proxy --timeout="${TIMEOUT}
 
 # 2. The workload, created only now, so NODE never gets rules for Service web.
 create_owned_namespace "$NS" "$SCENARIO" || fail "Could not create namespace ${NS} (it may already exist)."
-kubectl apply -f - >/dev/null <<YAML || fail "Could not create the workload."
+kubectl create -f - >/dev/null <<YAML || fail "Could not create the workload."
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -169,4 +169,4 @@ until pod_ok && service_resolves_everywhere "$NS" web "$cluster_ip" && times_out
 done
 
 state_write "$SCENARIO" "$NODE" active
-log "Injection complete: kube-proxy does not run on ${NODE}, so ${NODE} has no rules for the new Service web."
+log "Injection complete. Check your fix with ./verify.sh, or give up with ./reset.sh."

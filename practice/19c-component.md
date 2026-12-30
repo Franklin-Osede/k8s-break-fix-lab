@@ -5,11 +5,11 @@
 Preparation, before the timer:
 
 ```bash
-kubectl get clusterrole kube-state-metrics lab-kube-state-metrics
+kubectl get clusterrole,clusterrolebinding | grep kube-state-metrics
 mkdir ~/"$NS" && cp -R component ~/"$NS"/
 ```
 
-Both cluster roles must be missing. Without editing the files in ~/cka-19c/component, write an overlay in ~/cka-19c/overlay and install the component with it, so that:
+The first command must print nothing. If a cluster role or binding with that name exists, stop: installing would change it, and the cleanup would delete it. Without editing the files in ~/cka-19c/component, write an overlay in ~/cka-19c/overlay and install the component with it, so that:
 
 1. Everything is in namespace cka-19c, and every name starts with lab-.
 2. Every object has the label team=platform. The selectors stay as they are.
@@ -24,12 +24,13 @@ Look at the result before you apply it.
 diff -r component ~/"$NS"/component
 kubectl kustomize ~/"$NS"/overlay | grep -E '^kind|^  name|namespace|team'
 kubectl -n "$NS" rollout status deployment/lab-kube-state-metrics --timeout=120s
+kubectl -n "$NS" get deployment lab-kube-state-metrics -o jsonpath='{.status.readyReplicas}{"\n"}{.spec.template.spec.containers[0].args}{"\n"}{.spec.selector}{"\n"}'
 kubectl get clusterrolebinding lab-kube-state-metrics -o yaml
 ip=$(kubectl -n "$NS" get pods -o jsonpath='{.items[0].status.podIP}')
-curl -sS -m 5 "http://$ip:8080/metrics" | grep -cE '^kube_(node|pod)_info'
+curl -sS -m 5 "http://$ip:8080/metrics" | grep '^# TYPE' | cut -d_ -f2 | sort | uniq -c
 ```
 
-The base has no differences. The binding points to the account in cka-19c, not in kube-system. The metrics describe your nodes and pods: if they are missing, read the pod log for permission errors.
+The base has no differences. Two replicas are ready, the arguments limit the resources, and the selector has no team label. The binding points to the account in cka-19c, not in kube-system. The last command counts the metrics per kind of object: node and pod only. If one is missing, read the pod log for permission errors.
 
 </details>
 

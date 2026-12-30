@@ -204,4 +204,4 @@ until broken_pod_settled && app_ok_probe_404 && service_resolves_everywhere "$NS
 done
 
 state_write "$SCENARIO" "$NODE" active
-log "Injection complete: the web pod runs, but its readiness probe asks for ${BROKEN_PATH}, which nginx answers with 404."
+log "Injection complete. Check your fix with ./verify.sh, or give up with ./reset.sh."

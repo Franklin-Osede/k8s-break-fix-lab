@@ -26,5 +26,6 @@ fix and `scripts/random.sh check`, run `scripts/random.sh reset` (or `./reset.sh
 remove it. `reset.sh` deletes the namespace only if this scenario created it.
 
 `verify.sh` starts two short-lived test pods in `default` (one on the target node, one on
-another worker) and checks traffic between them in both directions. It needs the
-`busybox:1.36` image, pulled from Docker Hub on first use.
+another worker) and checks traffic between them in both directions, and that `client`
+reaches `http://web`. It needs the `busybox:1.36` image, pulled from Docker Hub on first
+use.

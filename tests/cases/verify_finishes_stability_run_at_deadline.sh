@@ -5,7 +5,7 @@
 # VERIFY_TIMEOUT=0 and a healthy cluster the old code fails every time.
 source "$(dirname "$0")/_lib.sh"
 seed_corefile
-printf 'coredns-broken' >"$MOCK_STATE/ns"
+scenario_label_of coredns-broken >"$MOCK_STATE/ns"
 # The record inject.sh would have left (uid-ns-1 is the fake kubectl's default).
 mkdir -p "$HOME/.k8s-break-fix"; echo uid-ns-1 >"$HOME/.k8s-break-fix/namespace-uid"
 rc=0; VERIFY_TIMEOUT=0 "$R/scenarios/coredns-broken/verify.sh" || rc=$?

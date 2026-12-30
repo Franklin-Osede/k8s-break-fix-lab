@@ -78,9 +78,33 @@ lab_lock() {
   export K8S_BREAK_FIX_LOCK_HELD=1
 }
 
+# Works on a private copy of the current context from here on. Without it, a
+# "kubectl config use-context" in another terminal would send the rest of a
+# running script to another cluster, after the identity check. The scripts this
+# one starts inherit the copy. It is named after this process; copies of
+# processes that ended are removed here.
+pin_kubeconfig() {
+  local copy pid
+  [[ "${K8S_BREAK_FIX_KUBECONFIG_PINNED:-}" != 1 ]] || return 0
+  mkdir -p "$STATE_DIR"
+  chmod 700 "$STATE_DIR"
+  for copy in "$STATE_DIR"/kubeconfig.*; do
+    pid="${copy##*.}"
+    if [[ "$pid" =~ ^[0-9]+$ ]] && ! kill -0 "$pid" 2>/dev/null; then rm -f "$copy"; fi
+  done
+  copy="${STATE_DIR}/kubeconfig.$$"
+  rm -f "$copy"
+  (umask 077 && kubectl config view --raw --minify --flatten >"$copy" 2>/dev/null) && [[ -s "$copy" ]] || {
+    rm -f "$copy"
+    die "Could not read the current kubeconfig context."
+  }
+  export KUBECONFIG="$copy" K8S_BREAK_FIX_KUBECONFIG_PINNED=1
+}
+
 # Never touch any cluster other than the configured lab context.
 require_lab_context() {
   local current
+  pin_kubeconfig
   current="$(kubectl config current-context 2>/dev/null)" ||
     die "Could not read the current kubeconfig context."
   [[ "$current" == "$LAB_CONTEXT" ]] ||
@@ -191,6 +215,12 @@ require_control_plane_node() {
 NS_UID_FILE="${STATE_DIR}/namespace-uid"
 UID_FORMAT='^[A-Za-z0-9-]+$'
 
+# The value of the namespace's scenario label. Not the name: a learner who lists
+# the labels in blind mode would read the diagnosis there.
+scenario_label() { # <scenario>
+  printf 's-%s\n' "$(printf '%s' "$1" | sha256sum | cut -c1-12)"
+}
+
 # Refuses if the namespace exists, and also if that cannot be read: "could not
 # look" is never "not there".
 require_namespace_absent() { # <ns>
@@ -215,7 +245,7 @@ metadata:
   name: $1
   labels:
     app.kubernetes.io/part-of: k8s-break-fix-lab
-    k8s-break-fix-lab/scenario: $2
+    k8s-break-fix-lab/scenario: $(scenario_label "$2")
 YAML
   )" || return 1
   [[ "$uid" =~ $UID_FORMAT ]] || return 1
@@ -317,7 +347,7 @@ read_scenario_namespace() { # <ns> <scenario>
   fi
   IFS='|' read -r NS_UID label <<<"$info"
   [[ "$NS_UID" =~ $UID_FORMAT ]] || die "Namespace $1 was read without a valid UID; state not changed."
-  if [[ "$label" != "$2" ]]; then
+  if [[ "$label" != "$(scenario_label "$2")" ]]; then
     NS_STATE=foreign
     log "Namespace $1 exists but was not created by $2 (label: '${label:-none}'); left untouched."
     return 0
@@ -353,6 +383,35 @@ created_uid() { # <kind>
   local uid
   uid="$(sed -n "s/^$1|//p")"
   [[ "$uid" =~ $UID_FORMAT ]] && printf '%s\n' "$uid"
+}
+
+# Prints a map of an object in <ns> as sorted key=value lines.
+map_lines() { # <ns> <object> <field>
+  kubectl -n "$1" get "$2" -o go-template="{{range \$k, \$v := ${3}}}{{\$k}}={{\$v}}{{\"\\n\"}}{{end}}" | sort
+}
+
+# Returns 0 if every key=value of Service web's selector is in the Deployment's
+# pod template labels, so pods created later match too | 1 not | 2 could not look.
+web_selector_survives() { # <ns>
+  local selector template
+  selector="$(map_lines "$1" service/web .spec.selector)" || return 2
+  template="$(map_lines "$1" deployment/web .spec.template.metadata.labels)" || return 2
+  [[ -n "$selector" ]] && ! grep -qvxF -f <(printf '%s\n' "$template") <<<"$selector"
+}
+
+# For the resets of Labs 6, 8 and 9 after their check failed. The namespace is
+# kept, so the next reset can check again, unless the user asks to give up:
+# everything those labs change is inside it, so deleting it (only by its recorded
+# UID) undoes them. Returns only if the check passed or the user gave up.
+keep_namespace_unless_abandoned() { # <ns> <exit code of verify.sh>
+  (($2 != 0)) || return 0
+  if [[ "${K8S_BREAK_FIX_ABANDON:-}" == 1 ]]; then
+    log "Giving up: namespace $1 is deleted with the changes made in it."
+    return 0
+  fi
+  log "Verification failed; namespace $1 kept so the next reset can check again."
+  log "To give up and discard your changes in it, run the same reset with K8S_BREAK_FIX_ABANDON=1."
+  exit "$2"
 }
 
 # Forgets the namespace once it is gone. If that fails, the old UID stays: it is
@@ -391,7 +450,7 @@ delete_incomplete_workload() { # <ns> <uid> <timeout in seconds>
   delete_scenario_namespace "$1" "$2" "$3"
 }
 
-# --- Test pods of verify.sh (Labs 3 and 5) -------------------------------------
+# --- Test pods of verify.sh (Labs 3, 5, 9 and 11) ------------------------------
 # Each run labels its pods with a unique id. The id is recorded BEFORE the pods
 # are created and forgotten only once their deletion succeeded, so pods left by
 # a failed cleanup or an interrupted verify are deleted by the next one.
@@ -402,20 +461,25 @@ record_probe() { # <id>
   [[ ! -e "$PROBE_FILE" ]] && write_record "$PROBE_FILE" "$1"
 }
 
-# Deletes the pods of every recorded id (and only those). The whole record is
+# Deletes the pods of every recorded id (and only those), in the two namespaces
+# where a verify.sh creates them. The whole record is
 # checked before anything is deleted: if it is not valid, nothing is, and it is
 # left as it is. Returns 1 then, and also if a deletion failed (those ids stay
 # recorded).
 delete_recorded_probes() {
-  local ids id left=""
+  local ids id ns left=""
   [[ -e "$PROBE_FILE" ]] || return 0
   ids="$(read_record "$PROBE_FILE")" || return 1
   while IFS= read -r id; do
     [[ "$id" =~ ^[0-9]+-[0-9]+-[0-9]+$ ]] || return 1
   done <<<"$ids"
   while IFS= read -r id; do
-    kubectl delete pod -n default -l "k8s-break-fix-lab/probe=${id}" --ignore-not-found --wait=false >/dev/null 2>&1 </dev/null ||
-      left+="${left:+$'\n'}${id}"
+    for ns in default break-fix-app; do
+      kubectl delete pod -n "$ns" -l "k8s-break-fix-lab/probe=${id}" --ignore-not-found --wait=false >/dev/null 2>&1 </dev/null || {
+        left+="${left:+$'\n'}${id}"
+        break
+      }
+    done
   done <<<"$ids"
   if [[ -n "$left" ]]; then
     write_record "$PROBE_FILE" "$left" || true
@@ -519,6 +583,21 @@ require_no_active_injection() {
 state_is_pending() { # <scenario> <node>
   [[ "$(state_get scenario)" == "$1" && "$(state_get node)" == "$2" ]] || return 1
   case "$(state_get status)" in injecting | active | failed) return 0 ;; *) return 1 ;; esac
+}
+
+# Sets NODE for the verify.sh and reset.sh of the worker scenarios. Without an
+# argument it is the node of this scenario's pending injection, else node01. A
+# different node is refused: checking a healthy one would say "recovered" while
+# the broken one stays broken. Call it with the lab lock held.
+resolve_node() { # <scenario> <node argument, may be empty>
+  local recorded=""
+  if [[ "$(state_get scenario)" == "$1" ]]; then
+    case "$(state_get status)" in injecting | active | failed) recorded="$(state_get node)" ;; esac
+  fi
+  [[ -z "$recorded" || -z "$2" || "$2" == "$recorded" ]] ||
+    die "The active injection of this scenario is on ${recorded}, not on $2. Run it again with ${recorded}, or without a node."
+  # shellcheck disable=SC2034  # used by the scripts that call this
+  NODE="${2:-${recorded:-node01}}"
 }
 
 # Mark the recorded injection as recovered, but only if it matches. The caller

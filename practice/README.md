@@ -43,7 +43,7 @@ On the Mac, use the [repository sync procedure](../README.md#sync-from-the-mac) 
 
 ## Before the timer
 
-Use a disposable training cluster with admin access, kubectl, and access to the exercise images. Use Bash on the control plane. Start in the repository root. Finish and clean up any active break-fix scenario first. Leave the normal cluster alone for exercises that require different infrastructure.
+Use a disposable training cluster with admin access, kubectl, and access to the exercise images. Use Bash on the control plane. The checks assume the cluster domain cluster.local and IPv4 addresses. Start in the repository root. Finish and clean up any active break-fix scenario first. Leave the normal cluster alone for exercises that require different infrastructure.
 
 Run these commands in the same shell for each lab except 20, 22 and 23. Replace 12 with the lab number. Inspect the context and nodes before creating anything.
 
@@ -74,8 +74,14 @@ kubectl get namespace "$NS" -o custom-columns=NAME:.metadata.name,UID:.metadata.
 kubectl -n "$NS" get all
 ```
 
-After confirming the identity, run the cleanup separately.
+This list is partial: get all leaves out ConfigMaps, Secrets, claims, policies, routes and custom resources. To see everything the deletion removes:
 
 ```bash
-kubectl delete namespace "$NS" --wait=true && cd ..
+kubectl api-resources --verbs=list --namespaced -o name | grep -v '^events' | xargs -n1 kubectl -n "$NS" get --ignore-not-found --show-kind --no-headers
+```
+
+After confirming the identity, run the cleanup separately. It also removes the folder with your answers, if the lab used one, so save them first if you want to keep them. The next attempt starts without them.
+
+```bash
+kubectl delete namespace "$NS" --wait=true && rm -rf ~/"${NS:?}" && cd ..
 ```

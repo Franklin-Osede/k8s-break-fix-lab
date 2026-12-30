@@ -84,13 +84,13 @@ flag_rejected() {
   o="$(lab_on_node "$NODE" 'set -o pipefail; id="$(sudo -n crictl ps -a --name kube-apiserver -l -q)" && [ -n "$id" ] && sudo -n crictl logs "$id" 2>&1 | tail -n 20' 2>/dev/null)" || return 1
   grep -q 'unknown flag: --etcd-server' <<<"$o"
 }
-log "Manifest changed on ${NODE}; waiting up to ${TIMEOUT}s for the API server to fail on the bad flag."
+log "Waiting up to ${TIMEOUT}s for the change to take effect."
 deadline=$((SECONDS + TIMEOUT))
 while ((SECONDS < deadline)); do
   sleep "$INTERVAL"
   if ! kubectl get --raw='/readyz' --request-timeout=5s >/dev/null 2>&1 && flag_rejected; then
     state_write "$SCENARIO" "$NODE" active
-    log "Injection complete on ${NODE} (API server not answering: unknown flag --etcd-server)."
+    log "Injection complete. Check your fix with ./verify.sh, or give up with ./reset.sh."
     exit 0
   fi
 done

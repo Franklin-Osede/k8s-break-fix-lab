@@ -36,15 +36,15 @@ if ! lab_ssh "$NODE" 'sudo -n systemctl stop containerd'; then
 fi
 
 # Only mark the scenario active once the node is really no longer Ready.
-log "containerd stopped on ${NODE}; waiting up to ${TIMEOUT}s for the node to become NotReady."
+log "${NODE} changed; waiting up to ${TIMEOUT}s for the node to become NotReady."
 deadline=$((SECONDS + TIMEOUT))
 while ((SECONDS < deadline)); do
   sleep "$INTERVAL"
   # NotReady alone could have another cause: containerd must (still) be stopped.
   # A failed read of either is no evidence.
-  if ready="$(node_not_ready_status "$NODE")" && service_is_inactive "$NODE" containerd; then
+  if node_not_ready_status "$NODE" >/dev/null && service_is_inactive "$NODE" containerd; then
     state_write "$SCENARIO" "$NODE" active
-    log "Injection complete on ${NODE} (Ready: ${ready})."
+    log "Injection complete. Check your fix with ./verify.sh, or give up with ./reset.sh."
     exit 0
   fi
 done

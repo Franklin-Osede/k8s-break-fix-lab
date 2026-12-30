@@ -114,7 +114,7 @@ path_rejected() {
   o="$(lab_on_node "$NODE" 'set -o pipefail; id="$(sudo -n crictl ps -a --name kube-scheduler -l -q)" && [ -n "$id" ] && sudo -n crictl logs "$id" 2>&1 | tail -n 20' 2>/dev/null)" || return 1
   grep -qE '/etc/kubernetes/kube-scheduler\.conf: no such file or directory' <<<"$o"
 }
-log "Manifest changed on ${NODE}; waiting up to ${TIMEOUT}s for the scheduler to fail on it."
+log "Waiting up to ${TIMEOUT}s for the change to take effect."
 deadline=$((SECONDS + TIMEOUT))
 until path_rejected; do
   ((SECONDS < deadline)) || fail "No evidence within ${TIMEOUT}s that the scheduler fails on the wrong kubeconfig path."
@@ -145,4 +145,4 @@ until new_pod_ignored && path_rejected; do
 done
 
 state_write "$SCENARIO" "$NODE" active
-log "Injection complete: the scheduler cannot start and a new web pod stays Pending."
+log "Injection complete. Check your fix with ./verify.sh, or give up with ./reset.sh."

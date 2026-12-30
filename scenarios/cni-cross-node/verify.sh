@@ -2,9 +2,10 @@
 # Checks whether the cni-cross-node scenario has been fixed.
 # Starts two fresh test pods, one on the target node and one on another worker,
 # and checks HTTP traffic between them in BOTH directions, twice in a row.
-# It does not depend on the scenario's workload, so it also works after reset.sh
-# has removed that workload.
-# Usage: ./verify.sh [--once] [node]   (default node: node01)
+# While the scenario's namespace exists, its client must also reach http://web:
+# that is the task. After reset.sh has removed the namespace, only the traffic
+# between nodes is checked.
+# Usage: ./verify.sh [--once] [node]   (default: the node of the active injection, else node01)
 #   --once  observe once and answer now: one traffic check, no waiting for
 #           recovery (the test pods still need to start). Used by selftest.sh.
 # Env:   VERIFY_TIMEOUT=<seconds>      time to wait for working traffic (default 120)
@@ -20,11 +21,12 @@ if [[ "${1:-}" == "--once" ]]; then
   ONCE=1
   shift
 fi
-NODE="${1:-node01}"
+NODE="${1:-}"
 TIMEOUT="${VERIFY_TIMEOUT:-120}"
 POD_TIMEOUT="${VERIFY_POD_TIMEOUT:-180}"
 INTERVAL=5
 NS="default"
+APP_NS="break-fix-app"
 # Probe pods get a unique name and a label with this run's ID. They are created
 # with "kubectl create" (fails if the name exists) and deleted only by that
 # label, so verify.sh never touches a pod it did not create.
@@ -44,6 +46,7 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/lib.sh"
 # a standalone run, e.g. "random.sh check", takes it here).
 require_lab_context
 lab_lock
+resolve_node "$SCENARIO" "$NODE"
 
 if ! ready="$(node_ready_status "$NODE" 2>&1)"; then
   printf 'ERROR: cannot read node %s: %s\n' "$NODE" "$ready" >&2
@@ -56,6 +59,8 @@ fi
 
 OTHER="$(other_worker_node "$NODE")"
 [[ -n "$OTHER" ]] || { printf 'ERROR: no other Ready worker node to test against.\n' >&2; exit 2; }
+
+read_scenario_namespace "$APP_NS" "$SCENARIO"
 
 # Test pods left by an earlier check whose cleanup failed or was interrupted.
 delete_recorded_probes || {
@@ -106,8 +111,12 @@ if ! kubectl wait pod "$POD_A" "$POD_B" -n "$NS" --for=condition=Ready --timeout
   exit 2
 fi
 
-ip_a="$(kubectl get pod "$POD_A" -n "$NS" -o jsonpath='{.status.podIP}')"
-ip_b="$(kubectl get pod "$POD_B" -n "$NS" -o jsonpath='{.status.podIP}')"
+no_ip() { # <pod>: not having looked is an error, never "not fixed"
+  printf 'ERROR: cannot read the IP of test pod %s, so traffic was not tested.\n' "$1" >&2
+  exit 2
+}
+ip_a="$(kubectl get pod "$POD_A" -n "$NS" -o jsonpath='{.status.podIP}')" && [[ -n "$ip_a" ]] || no_ip "$POD_A"
+ip_b="$(kubectl get pod "$POD_B" -n "$NS" -o jsonpath='{.status.podIP}')" && [[ -n "$ip_b" ]] || no_ip "$POD_B"
 
 # Returns 0 if pod $1 gets exactly "ok" from IP $2 and wget exits 0 (a partial
 # answer followed by an error is a failure).
@@ -130,8 +139,10 @@ while true; do
   b_to_a=fail
   reaches "$POD_A" "$ip_b" && a_to_b=ok
   reaches "$POD_B" "$ip_a" && b_to_a=ok
+  app=ok
+  if [[ "$NS_STATE" == ours ]] && ! client_gets_page "$APP_NS" web; then app=fail; fi
 
-  if [[ "$a_to_b" == ok && "$b_to_a" == ok ]]; then
+  if [[ "$a_to_b" == ok && "$b_to_a" == ok && "$app" == ok ]]; then
     passes=$((passes + 1))
     if ((passes >= need)); then
       # Not recovered until our own test pods are gone too.
@@ -165,6 +176,11 @@ while true; do
         exit 2
       fi
     done
+    if [[ "$a_to_b" == ok && "$b_to_a" == ok ]]; then
+      require_client_exec "$APP_NS"
+      printf 'NOT FIXED: pods on different nodes reach each other, but client still cannot reach http://web.\n'
+      exit 1
+    fi
     printf 'NOT FIXED: pod traffic between %s and %s is broken (%s -> %s: %s, %s -> %s: %s).\n' \
       "$NODE" "$OTHER" "$NODE" "$OTHER" "$a_to_b" "$OTHER" "$NODE" "$b_to_a"
     exit 1

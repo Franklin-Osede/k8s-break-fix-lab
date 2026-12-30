@@ -4,7 +4,7 @@
 # injected config still in place. Regression: a failed
 # command that printed the right text was enough (Codex, 09f80e2).
 source "$(dirname "$0")/_lib.sh"
-export MOCK_SSH_EXEC=1 VERIFY_STABLE=0
+export MOCK_SSH_EXEC=1 VERIFY_STABLE=0 VERIFY_TIMEOUT=10 VERIFY_INTERVAL=1
 seed_kubelet_config
 INJECT="$R/scenarios/kubelet-misconfig/inject.sh"
 clean() { "$R/scenarios/kubelet-misconfig/reset.sh" >/dev/null 2>&1 || fail "reset failed"; }

@@ -23,6 +23,15 @@ names=()
 results="$(mktemp -d)"
 trap 'rm -rf "$results"' EXIT
 
+# Fail closed: nothing runs unless every command that could reach a real machine
+# is the fake one.
+for tool in kubectl ssh sudo hostname multipass iptables ip; do
+  [[ -x "$ROOT/tests/mocks/$tool" ]] || {
+    printf 'ERROR: tests/mocks/%s is missing or not executable; nothing was run.\n' "$tool" >&2
+    exit 1
+  }
+done
+
 # Runs one case and writes <name>.log, then <name>.rc (its exit code).
 run_case() { # <case file> <name>
   local work rc=0

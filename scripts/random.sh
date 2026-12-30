@@ -4,12 +4,17 @@
 # Usage:
 #   K8S_BREAK_FIX_LAB=1 scripts/random.sh [node]   inject a random scenario (default node: node01)
 #   scripts/random.sh reveal                       print the recorded scenario and status
-#   scripts/random.sh check                        run its verify.sh; mark recovered on success
+#   scripts/random.sh check                        run its verify.sh; mark recovered on success, then reset
 #   K8S_BREAK_FIX_LAB=1 scripts/random.sh reset    run its reset.sh
 set -euo pipefail
 
 # shellcheck source=SCRIPTDIR/lib.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
+
+# The scenario whose fix passed "check" but has not been reset yet. Its reset
+# still removes the workload and the records; without it, later scenarios stop on
+# them, and the state file would already name another scenario.
+CLEANUP_FILE="${STATE_DIR}/cleanup-pending"
 
 # Load scenario and node from the state file and validate them, since the
 # scenario name becomes part of a path we execute.
@@ -27,6 +32,8 @@ cmd_inject() {
   require_lab_switch
   require_lab_context
   require_no_active_injection
+  [[ ! -f "$CLEANUP_FILE" || "$(cat "$CLEANUP_FILE")" != "$(state_get scenario) $(state_get node)" ]] ||
+    die "The last scenario is fixed, but not cleaned up. Run: scripts/random.sh reset"
 
   # Every folder under scenarios/ with an inject.sh is a candidate.
   for dir in "${LAB_ROOT}"/scenarios/*/; do
@@ -69,20 +76,32 @@ cmd_reveal() {
 }
 
 cmd_check() {
-  local rc=0
+  local rc=0 log_file="${STATE_DIR}/last-check.log"
   # The same lock from reading the state to marking it (see state_mark_recovered).
   lab_lock
   load_recorded
-  "${LAB_ROOT}/scenarios/${SCENARIO}/verify.sh" "$NODE" || rc=$?
-  # verify.sh already updates the state; doing it here too keeps check's
-  # contract explicit and is harmless.
-  ((rc == 0)) && state_mark_recovered "$SCENARIO" "$NODE"
+  # verify.sh names what it looks at, which would give the scenario away.
+  (umask 077 && : >"$log_file")
+  log "Checking. This can take a few minutes."
+  "${LAB_ROOT}/scenarios/${SCENARIO}/verify.sh" "$NODE" >"$log_file" 2>&1 || rc=$?
+  case "$rc" in
+    0)
+      # verify.sh already updates the state; doing it here too keeps check's
+      # contract explicit and is harmless.
+      state_mark_recovered "$SCENARIO" "$NODE"
+      write_record "$CLEANUP_FILE" "${SCENARIO} ${NODE}" || true
+      echo "FIXED. Now clean up before the next scenario: scripts/random.sh reset"
+      ;;
+    1) echo "NOT FIXED yet. Details, with spoilers: ${log_file}" ;;
+    *) echo "ERROR: the check could not finish, so it says nothing about your fix. Details, with spoilers: ${log_file}" >&2 ;;
+  esac
   return "$rc"
 }
 
 cmd_reset() {
   load_recorded
   "${LAB_ROOT}/scenarios/${SCENARIO}/reset.sh" "$NODE"
+  rm -f "$CLEANUP_FILE"
 }
 
 case "${1:-}" in

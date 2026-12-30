@@ -4,13 +4,15 @@
 # Service targetPort back ONLY if it is still exactly the injected value, runs
 # verify.sh, then (only if it passed) deletes the namespace and waits for that. If the namespace is
 # not there, there is nothing to undo.
+# Env: K8S_BREAK_FIX_ABANDON=1  give up: delete the namespace even if the check
+#      fails, and with it every change made inside it.
 # Exit code: that of verify.sh (0 healthy, 1 not healthy, 2 error), or 0 when
 # there was nothing to restore.
-# Usage: K8S_BREAK_FIX_LAB=1 ./reset.sh [node]   (default node: node01)
+# Usage: K8S_BREAK_FIX_LAB=1 ./reset.sh [node]   (default: the node of the active injection, else node01)
 set -euo pipefail
 
 SCENARIO="service-wrong-targetport"
-NODE="${1:-node01}"
+NODE="${1:-}"
 NS="break-fix-app"
 TIMEOUT="${RESET_TIMEOUT:-120}"
 BROKEN_PORT=8080
@@ -21,6 +23,7 @@ source "${SCRIPT_DIR}/../../scripts/lib.sh"
 
 require_lab_switch
 require_lab_context
+resolve_node "$SCENARIO" "$NODE"
 
 read_scenario_namespace "$NS" "$SCENARIO"
 if [[ "$NS_STATE" != ours ]]; then
@@ -57,10 +60,7 @@ verify_without_marking "${SCRIPT_DIR}/verify.sh" "$NODE" || rc=$?
 
 # If verification failed, keep the namespace: the next reset must be able to
 # check again, instead of finding nothing and calling it recovered.
-if ((rc != 0)); then
-  log "Verification failed; namespace ${NS} kept so the next reset can check again."
-  exit "$rc"
-fi
+keep_namespace_unless_abandoned "$NS" "$rc"
 
 # Remove the workload, so the next injection starts clean.
 delete_scenario_namespace "$NS" "$NS_UID" "$TIMEOUT"

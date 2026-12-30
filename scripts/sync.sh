@@ -43,7 +43,8 @@ fi
 nfiles="$(git ls-files | wc -l | tr -d ' ')"
 
 # The VM side. Reads the archive from stdin.
-# Exit codes: 3 lock held | 4 validation failed | 5 swap failed | 6 bad archive.
+# Exit codes: 3 lock held | 4 validation failed | 5 swap failed | 6 bad archive
+#             7 <dir>.prev was not made by this script.
 read -r -d '' REMOTE <<'EOF' || true
 set -euo pipefail
 lab_dir="$1" branch="$2" revision="$3" expected="$4"
@@ -86,7 +87,12 @@ if ((fails > 0)); then
 fi
 printf 'branch=%s\nrevision=%s\nsynced=%s\n' "$branch" "$revision" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$stage/.lab-revision"
 
-# 4. Swap. Keep one previous copy; put it back if the final rename fails.
+# 4. Swap. Keep one previous copy; put it back if the final rename fails. Only a
+# copy made by this script (it has .lab-revision) is ever replaced.
+if [[ -e "${lab_dir}.prev" && ! -f "${lab_dir}.prev/.lab-revision" ]]; then
+  echo "${lab_dir}.prev was not made by sync.sh; not deleting it." >&2
+  exit 7
+fi
 rm -rf "${lab_dir}.prev"
 if [[ -d "$lab_dir" ]]; then
   mv "$lab_dir" "${lab_dir}.prev" || exit 5
@@ -108,6 +114,7 @@ case "$rc" in
   0) log "Done." ;;
   3) die "A lab operation is running in ${VM}. Wait for it to finish, then sync again." ;;
   4) die "The new copy failed validation; the VM copy was left unchanged." ;;
+  7) die "${LAB_DIR}.prev in ${VM} was not made by this script. Move it away, then sync again; the VM copy was left unchanged." ;;
   6) die "The archive did not arrive complete; the VM copy was left unchanged." ;;
   *) die "Sync failed (exit ${rc}). Check ${VM}:${LAB_DIR} and ${LAB_DIR}.prev." ;;
 esac

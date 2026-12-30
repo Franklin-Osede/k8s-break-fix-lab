@@ -13,6 +13,8 @@
 #
 # Usage: scripts/selftest-local.sh [--no-sync] <scenario> [scenario...]
 # Env:   VM          (default controlplane)
+#        LAB_DIR     path of the lab in the VM, the same one sync.sh uses
+#                    (default /home/ubuntu/k8s-break-fix-lab)
 #        LAB_VMS     VMs whose clock must match this machine's
 #                    (default "controlplane node01 node02")
 #        MAX_SKEW    largest difference allowed, in seconds (default 5)
@@ -21,6 +23,7 @@
 set -euo pipefail
 
 VM="${VM:-controlplane}"
+export LAB_DIR="${LAB_DIR:-/home/ubuntu/k8s-break-fix-lab}"
 LAB_VMS="${LAB_VMS:-controlplane node01 node02}"
 MAX_SKEW="${MAX_SKEW:-5}"
 REPORT_DIR="${REPORT_DIR:-$HOME/dev/personal/lab-reports}"
@@ -46,6 +49,7 @@ cd "$(git rev-parse --show-toplevel 2>/dev/null)" || die "Not inside the k8s-bre
 for s in "$@"; do
   [[ -d "scenarios/$s" ]] || die "Scenario not found: '${s}'."
 done
+[[ "$LAB_DIR" =~ ^/[A-Za-z0-9._/-]+$ ]] || die "LAB_DIR must be an absolute path without spaces or quotes."
 [[ "$MAX_SKEW" =~ ^[0-9]+$ ]] || die "MAX_SKEW must be a whole number of seconds."
 mkdir -p "$REPORT_DIR"
 
@@ -70,7 +74,7 @@ for s in "$@"; do
   out="$(mktemp)"
   rc=0
   # pipefail: rc is the self-test's exit code, not tee's.
-  multipass exec "$VM" -- bash -c "cd ~/k8s-break-fix-lab && K8S_BREAK_FIX_LAB=1 scripts/selftest.sh ${s}" 2>&1 |
+  multipass exec "$VM" -- bash -c "cd '${LAB_DIR}' && K8S_BREAK_FIX_LAB=1 scripts/selftest.sh ${s}" 2>&1 |
     tee "$out" || rc=$?
 
   report="$(sed -n 's/^Report: //p' "$out" | tail -n 1)"

@@ -12,7 +12,7 @@ ok "--once answered without waiting"
 printf '%s' '{"nodeAffinity":{"requiredDuringSchedulingIgnoredDuringExecution":{"nodeSelectorTerms":[{"matchExpressions":[{"key":"kubernetes.io/hostname","operator":"NotIn","values":["node02"]}]}]}}}' >"$MOCK_STATE/proxy-affinity"
 rc=0; out="$(VERIFY_TIMEOUT=1 "$R/scenarios/kube-proxy-broken/verify.sh")" || rc=$?
 expect_eq "$rc" 1 "kube-proxy missing on another node is not fixed: $out"
-grep -q "2 of 3 nodes scheduled" <<<"$out" || fail "unexpected output: $out"
+grep -q "does not hold on every node" <<<"$out" || fail "unexpected output: $out"
 ok "it reports the node kube-proxy still misses"
 rm -f "$MOCK_STATE/proxy-affinity"
 rc=0; "$R/scenarios/kube-proxy-broken/verify.sh" --once >/dev/null || rc=$?

@@ -1,6 +1,6 @@
 # 26. Expose workloads with every kind of Service
 
-**15 minutes.** Use the [shared setup](README.md) with lab 26. The cluster must be able to assign addresses to LoadBalancer Services. Node port 30090 must be free.
+**15 minutes.** Use the [shared setup](README.md) with lab 26. The cluster must be able to assign IP addresses to LoadBalancer Services. Node port 30090 must be free.
 
 Preparation, before the timer. Wait until every pod is Ready.
 
@@ -26,12 +26,14 @@ kubectl -n "$NS" get endpointslices
 kubectl -n "$NS" exec client -- wget -T 3 -qO- http://shop:8080
 kubectl -n "$NS" exec client -- wget -T 3 -qO- http://ledger
 kubectl -n "$NS" exec client -- nslookup -type=a "shop-pods.$NS.svc.cluster.local"
-node=$(kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')
-curl -sS -m 5 "http://$node:30090"
+for node in $(kubectl get nodes -o jsonpath='{.items[*].status.addresses[?(@.type=="InternalIP")].address}'); do
+  curl -sS -m 5 -o /dev/null -w "$node %{http_code}\n" "http://$node:30090"
+done
+kubectl -n "$NS" describe service shop-lb | tail -n 5
 curl -sS -m 5 "http://$(kubectl -n "$NS" get service shop-lb -o jsonpath='{.status.loadBalancer.ingress[0].ip}')"
 ```
 
-Expect the nginx page from shop, the node port and the external address, and the word ledger from ledger. The headless name resolves to the addresses of both shop pods, not to a Service address. An external address that stays pending means the cluster has no load balancer: blocked, not passed. In this lab cluster that address answers from the nodes, not from the Mac.
+Expect the nginx page from shop and the external address, 200 from every node, and the word ledger from ledger. The headless name resolves to the addresses of both shop pods, not to a Service address. An external address that stays pending is blocked, not passed: the events of the Service say why, and with no events the cluster probably has no load balancer. In this lab cluster that address answers from the nodes, not from the Mac.
 
 </details>
 

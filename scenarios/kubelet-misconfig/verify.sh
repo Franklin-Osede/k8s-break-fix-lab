@@ -3,7 +3,7 @@
 # A single Ready reading is not enough: a crash-looping kubelet can briefly look
 # fine. The node must be Ready, the kubelet active, and both must STAY that way
 # for VERIFY_STABLE seconds without systemd restarting the kubelet.
-# Usage: ./verify.sh [--once] [node]   (default node: node01)
+# Usage: ./verify.sh [--once] [node]   (default: the node of the active injection, else node01)
 #   --once  answer now, without waiting for recovery: two readings INTERVAL
 #           seconds apart, both healthy with no kubelet restart in between
 #           (a crash-looping kubelet can look fine for a single reading).
@@ -19,7 +19,7 @@ if [[ "${1:-}" == "--once" ]]; then
   ONCE=1
   shift
 fi
-NODE="${1:-node01}"
+NODE="${1:-}"
 TIMEOUT="${VERIFY_TIMEOUT:-90}"
 STABLE="${VERIFY_STABLE:-20}"
 INTERVAL="${VERIFY_INTERVAL:-5}"
@@ -36,6 +36,7 @@ require_lab_context
 # One lab operation at a time: no inject or reset can start while this looks at
 # the cluster (reset.sh and selftest.sh already hold the lock).
 lab_lock
+resolve_node "$SCENARIO" "$NODE"
 
 # Prints "<ActiveState> <NRestarts>" for the kubelet on the node.
 kubelet_info() {
@@ -48,6 +49,7 @@ if ((ONCE == 1)); then
   deadline=$SECONDS
 fi
 stable_since=""
+last_run=""
 restarts_at_start=""
 while true; do
   # Any failure here means we cannot tell: connection or RBAC problem.
@@ -75,13 +77,14 @@ while true; do
     stable_since=""
   fi
 
-  # Out of time, but a healthy run in progress may finish its stability
-  # window (up to STABLE seconds past the deadline). Otherwise a fix landing
-  # just before the deadline would be reported as "not fixed" while healthy.
+  # Out of time, but the healthy run in progress may finish its stability window.
+  # Otherwise a fix landing just before the deadline would be reported as "not
+  # fixed" while healthy. There is no limit in seconds, because a slow reading
+  # would use it up; the run ends as soon as one reading is bad or the kubelet
+  # restarted.
   if ((SECONDS >= deadline)); then
-    if [[ -z "$stable_since" ]] || ((SECONDS >= deadline + STABLE)); then
-      break
-    fi
+    [[ -n "$stable_since" && "${last_run:-$stable_since}" == "$stable_since" ]] || break
+    last_run="$stable_since"
   fi
   sleep "$INTERVAL"
 done
