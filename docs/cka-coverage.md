@@ -34,7 +34,7 @@ PARTIAL means that something is still missing for at least one lab of the row.
 | Infrastructure for a cluster | 22 | DONE | DONE | DONE | PENDING |
 | Create and manage clusters with kubeadm | 20, 22 | DONE | DONE | DONE | PENDING |
 | Cluster lifecycle | 20, 22 | DONE | DONE | DONE | PENDING |
-| Highly available control plane | 23 | DONE | DONE | DONE | PENDING |
+| Highly available control plane | 23 | DONE | DONE | PARTIAL | PENDING |
 | Helm and Kustomize for cluster components | 19, 19c, 21b | DONE | DONE | PARTIAL | PENDING |
 | Extension interfaces: CNI, CSI, CRI | 3, 5, 22, 24 | DONE | DONE | PARTIAL | PENDING |
 | CRDs and operators | 21, 21b | DONE | DONE | PARTIAL | PENDING |
@@ -75,7 +75,7 @@ PARTIAL means that something is still missing for at least one lab of the row.
   changed afterwards, so the rows that use them say PARTIAL until all eleven run again.
 - Labs 12 to 27: on 2026-12-28 and 2026-12-29 each one was solved on a real cluster, and
   its checker passed a correct solution and rejected at least two wrong ones there. The
-  pages of Labs 12b, 13b, 16, 18, 19c, 21b, 24, 25 and 26 got new or stricter commands
+  pages of Labs 12b, 13b, 16, 18, 19, 19c, 21b, 23, 24, 25 and 26 got new or stricter commands
   after that, so the rows that use them say PARTIAL until those commands run too. The
   checkers are kept out of this repository because they give the answers away.
 - Lab 20: the checker passed a real upgrade from v1.36.8 to v1.37.4. Its wrong states

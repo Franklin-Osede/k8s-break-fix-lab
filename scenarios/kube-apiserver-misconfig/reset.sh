@@ -5,6 +5,8 @@
 # changed since (for example, you already fixed it by hand), it is left alone
 # and a warning is printed; once the API server is proven healthy with it, only
 # the injection records are removed (they would block every later inject).
+# If the original manifest is in place but the API server does not come back, it
+# restarts the kubelet once and checks again (see below).
 # Exit code: that of verify.sh (0 healthy, 1 not healthy, 2 error).
 # Usage: K8S_BREAK_FIX_LAB=1 ./reset.sh [node]   (default: this machine's hostname)
 set -euo pipefail
@@ -75,6 +77,17 @@ esac
 log "Checking the API server:"
 rc=0
 verify_without_marking "${SCRIPT_DIR}/verify.sh" "$NODE" || rc=$?
+# Seen on v1.37.2: a kubelet restarted while the API server was down kept running
+# the old static pod and ignored the repaired manifest until its next restart. Only
+# with the original manifest in place: with one that is still wrong, a restart here
+# would bring that problem about.
+if ((rc == 1 && changed == 0)) && state_is_pending "$SCENARIO" "$NODE"; then
+  log "The manifest is the original, but the API server is not back. Restarting the kubelet on ${NODE} once and checking again."
+  lab_on_node "$NODE" 'sudo -n bash -s' <<<'systemctl restart kubelet' ||
+    die "Could not restart the kubelet on ${NODE} (ssh or sudo error)."
+  rc=0
+  verify_without_marking "${SCRIPT_DIR}/verify.sh" "$NODE" || rc=$?
+fi
 ((rc == 0)) || exit "$rc"
 
 # The checksum taken BEFORE the health check is tested again now: a manifest

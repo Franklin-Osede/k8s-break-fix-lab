@@ -6,7 +6,7 @@
 #   3. the fix survives a rollout: every key=value of the Service selector is
 #      in the Deployment's pod template labels. Relabelling the running pod by
 #      hand makes 1 and 2 pass, but the next pod would not match.
-# Usage: ./verify.sh [--once] [node]   (default: the node of the active injection)
+# Usage: ./verify.sh [--once] [node]   (default: the node this scenario broke last)
 #   --once  observe once and answer now, no waiting. Used by selftest.sh.
 # Env:   VERIFY_TIMEOUT=<seconds>  total time to wait (default 60)
 # Exit:  0 recovered | 1 not fixed | 2 connection/setup error

@@ -236,7 +236,7 @@ require_namespace_absent() { # <ns>
 # record of an earlier namespace is replaced only after that succeeded, when the
 # earlier one is certainly gone.
 create_owned_namespace() { # <ns> <scenario>
-  local uid
+  local uid deadline
   uid="$(
     kubectl create -f - -o jsonpath='{.metadata.uid}' <<YAML
 apiVersion: v1
@@ -256,6 +256,16 @@ YAML
     delete_namespace_by_uid "$1" "$uid" || log "That failed too. Delete it yourself: kubectl delete namespace $1"
     return 1
   fi
+  # A bare pod is refused until the namespace has its default ServiceAccount, which
+  # takes some seconds on a cluster that has just started.
+  deadline=$((SECONDS + ${SERVICEACCOUNT_TIMEOUT:-60}))
+  until kubectl -n "$1" get serviceaccount default >/dev/null 2>&1; do
+    ((SECONDS < deadline)) || {
+      log "Namespace $1 was created, but it has no default ServiceAccount yet."
+      return 1
+    }
+    sleep 1
+  done
 }
 
 # Asks the API server to delete namespace <ns>, only if its UID is <uid> (a
@@ -436,8 +446,8 @@ delete_scenario_namespace() { # <ns> <uid> <timeout in seconds>
   log "Namespace $1 deleted."
 }
 
-# An interrupted inject can leave the scenario's namespace without all of its
-# workload. Then there is nothing to restore or verify, and the namespace would
+# An interrupted inject, or a learner who deletes an object, can leave the scenario's
+# namespace without all of its workload. Then there is nothing to restore or verify, and the namespace would
 # block every later inject. Returns 0 after deleting such a namespace, 1 if the
 # workload is complete. A failed lookup is an error, never "missing".
 # Call it only when read_scenario_namespace said "ours".
@@ -446,11 +456,11 @@ delete_incomplete_workload() { # <ns> <uid> <timeout in seconds>
   workload="$(kubectl -n "$1" get deployment/web service/web pod/client --ignore-not-found -o name)" ||
     die "Cannot read the workload in $1 (is the API server reachable?); state not changed."
   (($(grep -c . <<<"$workload") < 3)) || return 1
-  log "The workload in $1 is incomplete (interrupted injection); deleting the namespace this scenario created."
+  log "The workload in $1 is incomplete (interrupted injection, or an object was deleted); deleting the namespace this scenario created."
   delete_scenario_namespace "$1" "$2" "$3"
 }
 
-# --- Test pods of verify.sh (Labs 3, 5, 9 and 11) ------------------------------
+# --- Test pods of verify.sh (Labs 3, 5, 8, 9 and 11) ------------------------------
 # Each run labels its pods with a unique id. The id is recorded BEFORE the pods
 # are created and forgotten only once their deletion succeeded, so pods left by
 # a failed cleanup or an interrupted verify are deleted by the next one.
@@ -486,6 +496,32 @@ delete_recorded_probes() {
     return 1
   fi
   rm -f "$PROBE_FILE"
+}
+
+# Creates a pod from the template of Deployment web in <ns> and waits until it is Ready.
+# It has none of the template's labels, so the Service never uses it. Sets TEMPLATE_POD.
+# Delete it with delete_recorded_probes. Returns 0 Ready | 1 it did not become Ready |
+# 2 could not look.
+template_pod_becomes_ready() { # <ns> <timeout in seconds>
+  local id state
+  id="$(date +%s)-$$-${RANDOM}"
+  TEMPLATE_POD="break-fix-template-check-${id}"
+  record_probe "$id" || return 2
+  kubectl -n "$1" get deployment web -o json | python3 -c '
+import json, sys
+name, namespace, probe = sys.argv[1:]
+spec = json.load(sys.stdin)["spec"]["template"]["spec"]
+spec["terminationGracePeriodSeconds"] = 0
+labels = {"app.kubernetes.io/part-of": "k8s-break-fix-lab", "k8s-break-fix-lab/probe": probe}
+print(json.dumps({"apiVersion": "v1", "kind": "Pod", "spec": spec,
+                  "metadata": {"name": name, "namespace": namespace, "labels": labels}}))
+' "$TEMPLATE_POD" "$1" "$id" | kubectl create -f - >/dev/null || return 2
+  kubectl -n "$1" wait pod "$TEMPLATE_POD" --for=condition=Ready --timeout="${2}s" >/dev/null 2>&1 && return 0
+  # A failed wait can also be a lost connection: only a pod that was read and is
+  # not Ready counts.
+  state="$(kubectl -n "$1" get pod "$TEMPLATE_POD" -o jsonpath='{.metadata.name}/{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)" || return 2
+  [[ "$state" == "$TEMPLATE_POD/"* && "$state" != */True ]] && return 1
+  return 2
 }
 
 # Prints the node's Ready condition status: True, False or Unknown.
@@ -586,18 +622,20 @@ state_is_pending() { # <scenario> <node>
 }
 
 # Sets NODE for the verify.sh and reset.sh of the worker scenarios. Without an
-# argument it is the node of this scenario's pending injection, else node01. A
-# different node is refused: checking a healthy one would say "recovered" while
-# the broken one stays broken. Call it with the lab lock held.
+# argument it is the node this scenario broke last, else node01: after a manual fix
+# that verify.sh accepted, the reset must still clean up that same node. While the
+# injection is pending, a different node is refused: checking a healthy one would say
+# "recovered" while the broken one stays broken. Call it with the lab lock held.
 resolve_node() { # <scenario> <node argument, may be empty>
-  local recorded=""
+  local recorded="" last=""
   if [[ "$(state_get scenario)" == "$1" ]]; then
-    case "$(state_get status)" in injecting | active | failed) recorded="$(state_get node)" ;; esac
+    last="$(state_get node)"
+    case "$(state_get status)" in injecting | active | failed) recorded="$last" ;; esac
   fi
   [[ -z "$recorded" || -z "$2" || "$2" == "$recorded" ]] ||
     die "The active injection of this scenario is on ${recorded}, not on $2. Run it again with ${recorded}, or without a node."
   # shellcheck disable=SC2034  # used by the scripts that call this
-  NODE="${2:-${recorded:-node01}}"
+  NODE="${2:-${last:-node01}}"
 }
 
 # Mark the recorded injection as recovered, but only if it matches. The caller

@@ -11,7 +11,7 @@
 #   3. Without the namespace, wait until kube-proxy is back on [node].
 # Exit code: that of verify.sh (0 healthy, 1 not healthy, 2 error), or 0/1 for
 # the kube-proxy check when there is no workload to verify.
-# Usage: K8S_BREAK_FIX_LAB=1 ./reset.sh [node]   (default: the node of the active injection, else node01)
+# Usage: K8S_BREAK_FIX_LAB=1 ./reset.sh [node]   (default: the node this scenario broke last, else node01)
 set -euo pipefail
 
 SCENARIO="kube-proxy-broken"
@@ -43,7 +43,8 @@ if [[ -z "$DS_AFF" && -z "$DS_OWNER" ]]; then
   log "The kube-proxy DaemonSet has no affinity; nothing to undo there."
   rm -f "$MARK_FILE"
 elif [[ -n "$DS_AFF" ]] && ! same_json "$DS_AFF" "$(injected_affinity "$NODE")"; then
-  log "WARNING: the kube-proxy DaemonSet has an affinity that is not the injected one (${DS_AFF}); left untouched."
+  log "WARNING: the kube-proxy DaemonSet has an affinity that is not the injected one (${DS_AFF}); left untouched. The next injection needs a DaemonSet without one."
+  remove_hint /spec/template/spec/affinity "the affinity"
 elif [[ -z "$DS_OWNER" ]]; then
   log "WARNING: the kube-proxy DaemonSet has the same affinity inject.sh adds, but not this lab's ownership mark (${OWNER_KEY}); left untouched."
 elif [[ -z "$mark" || "$DS_OWNER" != "$mark" ]]; then

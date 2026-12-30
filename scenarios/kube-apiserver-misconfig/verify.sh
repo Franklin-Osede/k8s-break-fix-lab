@@ -87,4 +87,5 @@ done
 
 ((look != 2)) || cannot_look
 printf 'NOT FIXED: the API server did not stay ready for %ss within %ss.\n' "$STABLE" "$TIMEOUT"
+printf 'If you restarted the kubelet while the API server was down and have repaired the cause since then, restart the kubelet once more.\n'
 exit 1

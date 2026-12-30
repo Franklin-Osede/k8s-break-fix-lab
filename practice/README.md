@@ -80,8 +80,8 @@ This list is partial: get all leaves out ConfigMaps, Secrets, claims, policies, 
 kubectl api-resources --verbs=list --namespaced -o name | grep -v '^events' | xargs -n1 kubectl -n "$NS" get --ignore-not-found --show-kind --no-headers
 ```
 
-After confirming the identity, run the cleanup separately. It also removes the folder with your answers, if the lab used one, so save them first if you want to keep them. The next attempt starts without them.
+After confirming the identity, run the cleanup separately. It deletes no files. The labs that made a folder for your answers say how to remove it.
 
 ```bash
-kubectl delete namespace "$NS" --wait=true && rm -rf ~/"${NS:?}" && cd ..
+kubectl delete namespace "$NS" --wait=true && cd ..
 ```

@@ -9,7 +9,7 @@
 # Exit code: that of verify.sh (0 healthy, 1 not healthy, 2 error). It reports
 # node health, NOT whether the file was restored: exit 0 after a checksum
 # warning means the node is healthy with a file this script did not write.
-# Usage: K8S_BREAK_FIX_LAB=1 ./reset.sh [node]   (default: the node of the active injection, else node01)
+# Usage: K8S_BREAK_FIX_LAB=1 ./reset.sh [node]   (default: the node this scenario broke last, else node01)
 set -euo pipefail
 
 SCENARIO="kubelet-misconfig"

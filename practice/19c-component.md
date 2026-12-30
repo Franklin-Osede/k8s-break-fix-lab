@@ -9,9 +9,9 @@ kubectl get clusterrole,clusterrolebinding | grep kube-state-metrics
 mkdir ~/"$NS" && cp -R component ~/"$NS"/
 ```
 
-The first command must print nothing. If a cluster role or binding with that name exists, stop: installing would change it, and the cleanup would delete it. Without editing the files in ~/cka-19c/component, write an overlay in ~/cka-19c/overlay and install the component with it, so that:
+The first command must print nothing. If the folder already exists, stop and move it away first: it may hold other files of yours. If a cluster role or binding with that name exists, stop: installing would change it, and the cleanup would delete it. Without editing the files in ~/cka-19c/component, write an overlay in ~/cka-19c/overlay and install the component with it, so that:
 
-1. Everything is in namespace cka-19c, and every name starts with lab-.
+1. Every object that has a namespace is in cka-19c, and every name starts with lab-. The cluster role and its binding have no namespace, but the binding must point to the account in cka-19c.
 2. Every object has the label team=platform. The selectors stay as they are.
 3. It runs two replicas.
 4. It only watches nodes and pods. Its container takes the argument --resources with a list separated by commas.
@@ -38,6 +38,12 @@ Cleanup first, because it also has cluster-wide objects:
 
 ```bash
 kubectl delete -k ~/"$NS"/overlay
+```
+
+The folder ~/cka-19c stays, with your answers. The next attempt needs a new one, so save what you want to keep. If you made the folder for this lab, delete it:
+
+```bash
+rm -r ~/"${NS:?}"
 ```
 
 Next attempt: change the image tag with the images field, and render without applying.

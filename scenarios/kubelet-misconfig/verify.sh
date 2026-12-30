@@ -3,7 +3,7 @@
 # A single Ready reading is not enough: a crash-looping kubelet can briefly look
 # fine. The node must be Ready, the kubelet active, and both must STAY that way
 # for VERIFY_STABLE seconds without systemd restarting the kubelet.
-# Usage: ./verify.sh [--once] [node]   (default: the node of the active injection, else node01)
+# Usage: ./verify.sh [--once] [node]   (default: the node this scenario broke last, else node01)
 #   --once  answer now, without waiting for recovery: two readings INTERVAL
 #           seconds apart, both healthy with no kubelet restart in between
 #           (a crash-looping kubelet can look fine for a single reading).

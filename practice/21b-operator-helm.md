@@ -33,11 +33,11 @@ kubectl get configmaps -A --field-selector metadata.name=company
 
 Expect two revisions, two Ready pods, the subject of the practice CA, and one ConfigMap only. An upgrade without the earlier values silently returns to the defaults of the chart.
 
-Then watch the operator reconcile. The ConfigMap comes back:
+Then watch the operator reconcile. The ConfigMap comes back. Stop the watch with Ctrl+C:
 
 ```bash
 kubectl -n "$NS-app" delete configmap company
-kubectl -n "$NS-app" get configmap company -w
+kubectl -n "$NS-app" get configmaps --field-selector metadata.name=company -w
 ```
 
 </details>

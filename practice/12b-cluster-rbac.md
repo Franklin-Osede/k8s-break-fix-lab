@@ -9,6 +9,8 @@ kubectl get clusterrole/node-viewer clusterrolebinding/audit-nodes
 mkdir ~/"$NS"
 ```
 
+If the folder already exists, stop and move it away first: it may hold other notes of yours.
+
 1. Create a ServiceAccount named auditor.
 2. Create a ClusterRole named node-viewer that allows only get and list on nodes.
 3. Bind it to that account only, for the whole cluster, with a ClusterRoleBinding named audit-nodes.
@@ -38,6 +40,12 @@ Cleanup also needs the two cluster-wide objects. Confirm that you created them, 
 
 ```bash
 kubectl delete clusterrolebinding/audit-nodes clusterrole/node-viewer
+```
+
+The folder ~/cka-12b stays, with your answers. The next attempt needs a new one, so save what you want to keep. If you made the folder for this lab, delete it:
+
+```bash
+rm -r ~/"${NS:?}"
 ```
 
 Next attempt: reuse one ClusterRole in two namespaces through two RoleBindings.

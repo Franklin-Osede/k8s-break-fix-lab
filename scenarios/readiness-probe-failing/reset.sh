@@ -8,7 +8,7 @@
 #      fails, and with it every change made inside it.
 # Exit code: that of verify.sh (0 healthy, 1 not healthy, 2 error), or 0 when
 # there was nothing to restore.
-# Usage: K8S_BREAK_FIX_LAB=1 ./reset.sh [node]   (default: the node of the active injection, else node01)
+# Usage: K8S_BREAK_FIX_LAB=1 ./reset.sh [node]   (default: the node this scenario broke last, else node01)
 set -euo pipefail
 
 SCENARIO="readiness-probe-failing"

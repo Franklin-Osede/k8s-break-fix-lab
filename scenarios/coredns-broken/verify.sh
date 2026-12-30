@@ -6,7 +6,7 @@
 #      code: busybox nslookup can exit non-zero after resolving,
 #   2. from client, http://web returns the nginx page,
 #   3. the CoreDNS Deployment has at least one available replica.
-# Usage: ./verify.sh [--once] [node]   (default: the node of the active injection)
+# Usage: ./verify.sh [--once] [node]   (default: the node this scenario broke last)
 #   --once  observe once and answer now, no waiting. Used by selftest.sh.
 # Env:   VERIFY_TIMEOUT=<seconds>  total time to wait (default 120; CoreDNS can
 #        take a minute to reload a fixed ConfigMap on its own)

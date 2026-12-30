@@ -10,12 +10,13 @@ Inspect the chart defaults. Render release blue locally with two replicas. Insta
 
 ```bash
 helm history blue -n "$NS"
+helm get manifest blue -n "$NS" --revision 2 | grep replicas
 helm get values blue -n "$NS"
 kubectl -n "$NS" rollout status deployment/blue --timeout=120s
 kubectl -n "$NS" get deployment blue
 ```
 
-Expect three revisions including a rollback, a deployed release, and two Ready replicas. Uninstall blue with Helm after checking.
+Expect three revisions including a rollback, three replicas in the manifest of revision 2, a deployed release, and two Ready replicas. Nothing here shows whether you waited for the three to be available: you have to know that. Uninstall blue with Helm after checking.
 
 </details>
 

@@ -20,10 +20,13 @@ kubectl -n kube-system get configmap kubeadm-config -o yaml | grep controlPlaneE
 kubectl -n kube-system exec etcd-lab23-cp1 -- etcdctl --endpoints=https://127.0.0.1:2379 \
   --cacert=/etc/kubernetes/pki/etcd/ca.crt --cert=/etc/kubernetes/pki/etcd/healthcheck-client.crt \
   --key=/etc/kubernetes/pki/etcd/healthcheck-client.key endpoint health --cluster
-kubectl get configmap survived
+kubectl get configmap survived -o jsonpath='{.metadata.creationTimestamp}{"\n"}'
+kubectl get node lab23-cp1 -o jsonpath='{.status.conditions[?(@.type=="Ready")].lastTransitionTime}{"\n"}'
 ```
 
 Expect ok from the load balancer, three Ready control planes with four components each, and three healthy etcd members. With three members etcd tolerates the loss of one: two still agree. With two lost, the API stops accepting writes.
+
+The ConfigMap must be older than the last change of lab23-cp1 to Ready: it was written before the machine came back. These times do not show that the node was already NotReady when you wrote it, so watch for that during step 5.
 
 The load balancer is now the only single point of failure. Stop HAProxy and see what kubectl answers. Then start it again, and go on only when readyz answers ok through it.
 

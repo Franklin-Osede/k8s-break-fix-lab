@@ -109,6 +109,12 @@ Environment switches:
   MOCK_FRESH_POD=x      the new pod Lab 9's check makes from the template is NotReady,
                         or cannot be read (x = unreadable)
   MOCK_EXTRA_SELECTOR=x one more line of Service web's selector (Lab 8)
+  MOCK_DECLARED_PORT=n  the port that container declares (default 80, Lab 8); nginx
+                        listens on 80 whatever it says
+  MOCK_LIVE_PORT=n      somebody made nginx listen on n too, only in the running pod
+  MOCK_SA_LATE=n        the default ServiceAccount of a namespace appears at read n+1
+  MOCK_KUBELET_STUCK=1  the API server stays down, even with a good manifest, until the
+                        kubelet is restarted (Lab 4)
   MOCK_NO_PORTS=1       the container of Deployment web declares no port (Lab 8)
   MOCK_POD_IP_FAIL=1    reading the IP of a Lab 5 test pod fails
   MOCK_WEB_DOWN_ONLY=1  http://web does not answer the client; everything else works
@@ -151,6 +157,8 @@ if "config view" in j and "certificate-authority-data" in j:
 APISRV = os.path.join(S, "root", "etc", "kubernetes", "manifests", "kube-apiserver.yaml")
 if os.path.exists(APISRV) and "- --etcd-server=" in open(APISRV).read():
     refused()
+if os.environ.get("MOCK_KUBELET_STUCK") and not os.path.exists(os.path.join(S, "kubelet-restarted")):
+    refused()
 if os.environ.get("API") == "down":
     refused()
 if os.environ.get("MOCK_BREAK_MANIFEST") and ("get nodes --request-timeout" in j or a[:2] == ["delete", "pod"]):
@@ -169,6 +177,15 @@ if os.environ.get("API_NS") == "down" and "namespace" in j and "break-fix-app" i
 # cluster identity (lib.sh require_registered_cluster)
 if a[:3] == ["get", "namespace", "kube-system"]:
     out(os.environ.get("MOCK_CLUSTER_UID", "uid-lab-cluster"))
+
+if "get serviceaccount default" in j:
+    reads = os.path.join(S, "sa-reads")
+    n = int(open(reads).read()) if os.path.exists(reads) else 0
+    open(reads, "w").write(str(n + 1))
+    if n < int(os.environ.get("MOCK_SA_LATE", 0)):
+        sys.stderr.write('Error from server (NotFound): serviceaccounts "default" not found\n')
+        sys.exit(1)
+    out("")
 
 PODS = os.path.join(S, "pods")
 os.makedirs(PODS, exist_ok=True)
@@ -459,6 +476,8 @@ if "exec client" in j:
         port = explicit.group(1) if explicit else target
         if port == os.environ.get("MOCK_PORT_NAME") or "10.244.2.94" in j and not explicit:
             port = "80"
+        if port == os.environ.get("MOCK_LIVE_PORT") and "10.244.2.95" not in j:
+            port = "80"
         # Labs 6 and 8, trap: the short name can resolve to 127.0.0.1.
         if (selector != "web" or port != "80") and os.environ.get("MOCK_WEB_LOCALHOST") and not by_ip:
             sys.stderr.write("wget: can't connect to remote host (127.0.0.1): Connection refused\n")
@@ -508,6 +527,8 @@ if "break-fix-template-check" in j and os.environ.get("MOCK_FRESH_POD"):
     out(a[4] + "/False")
 if "break-fix-template-check" in j and "wait pod" in j:
     out("")
+if "break-fix-template-check" in j and "podIP" in j:
+    out("10.244.2.95")
 if "get deployment web -o json" == j[len("-n break-fix-app "):]:
     out(json.dumps({"spec": {"template": {"metadata": {"labels": {"app": "web"}}, "spec": {"containers": []}}}}))
 if "rollout" in j or (a and a[0] == "wait"):
@@ -703,7 +724,8 @@ if "get deployment web" in j and "updatedReplicas" in j:
 if "get deployment web" in j and "containerPort" in j and os.environ.get("MOCK_NO_PORTS"):
     out("")
 if "get deployment web" in j and "containerPort" in j:
-    out("%s=80\n" % os.environ.get("MOCK_PORT_NAME", "") if "range" in j else "80")
+    declared = os.environ.get("MOCK_DECLARED_PORT", "80")
+    out("%s=%s\n" % (os.environ.get("MOCK_PORT_NAME", ""), declared) if "range" in j else declared)
 if "service-name=web" in j and "ports[0].port" in j:
     out("%s|%s \n" % (target, "true" if web_ready else "false") if ns_exists and selector == "web" else "")
 if "service-name=web" in j and selector != "web":

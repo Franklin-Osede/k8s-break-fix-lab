@@ -7,7 +7,7 @@
 #   3. the kube-proxy DaemonSet schedules a pod on every node and all of them
 #      are updated and ready, so the fix also holds for future Services and
 #      every node.
-# Usage: ./verify.sh [--once] [node]   (default: the node of the active injection, else node01)
+# Usage: ./verify.sh [--once] [node]   (default: the node this scenario broke last, else node01)
 #   --once  observe once and answer now, no waiting. Used by selftest.sh.
 # Env:   VERIFY_TIMEOUT=<seconds>  total time to wait (default 120)
 # Exit:  0 recovered | 1 not fixed | 2 connection/setup error

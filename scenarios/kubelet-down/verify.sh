@@ -2,7 +2,7 @@
 # Checks whether the kubelet-down scenario has been fixed.
 # Both must be true: the kubelet service is active on the node, and the node
 # is Ready. Ready alone is not enough: it lags behind the kubelet by ~40s.
-# Usage: ./verify.sh [--once] [node]   (default: the node of the active injection, else node01)
+# Usage: ./verify.sh [--once] [node]   (default: the node this scenario broke last, else node01)
 #   --once  observe once and answer now, no waiting. Used by selftest.sh.
 # Env:   VERIFY_TIMEOUT=<seconds>  how long to wait for recovery (default 60)
 # Exit:  0 recovered | 1 not fixed | 2 connection/permission error

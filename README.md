@@ -13,7 +13,7 @@ practice.
 
 Labs 1–11 are break-fix scenarios; their real cluster results are below and have to be
 repeated after the last changes. [Labs 12–27](practice/README.md) are timed
-CKA tasks to do by hand; each one was solved and graded on a real cluster, and nine of them
+CKA tasks to do by hand; each one was solved and graded on a real cluster, and eleven of them
 have commands that changed afterwards and have to be run again.
 [CKA coverage](docs/cka-coverage.md) maps every exam objective to its labs. Start with
 [Lab 12, RBAC](practice/12-rbac.md).
@@ -28,6 +28,7 @@ have commands that changed afterwards and have to be run again.
   `ssh <node-name>` to every worker and passwordless `sudo` on every node. Each node's
   name is its hostname.
 - `bash`, `python3` and `flock` there. The Mac only needs multipass and git.
+- `crictl` on every node, working with `sudo`. The kubeadm packages normally install it.
 - Developed on 3 Ubuntu VMs (1 control plane, 2 workers) created with
   [multipass](https://multipass.run/) on Apple Silicon.
 
@@ -82,7 +83,7 @@ export LAB_CONTEXT=kubernetes-admin@kubernetes   # only if yours differs
 ```bash
 scripts/random.sh [node]     # inject a random scenario (default node: node01), name not shown
 scripts/random.sh check      # is it fixed? says only yes, no or could not check
-scripts/random.sh reset      # clean up: after a successful check, or to give up
+scripts/random.sh reset      # clean up: after a successful check, or to give up. It names the scenario
 scripts/random.sh reveal     # show the recorded scenario and status
 ```
 
@@ -93,6 +94,9 @@ details, which would give the scenario away, in `~/.k8s-break-fix/last-check.log
 Several scenarios share an opening symptom (a worker `NotReady`, or `client` cannot
 reach `http://web`), so the symptom alone does not tell you which one is active.
 
+If you restart the kubelet while the API server is down, restart it once more after your
+repair: it can miss changes made in between.
+
 ### A specific scenario
 
 ```bash
@@ -101,12 +105,14 @@ scenarios/kubelet-down/verify.sh [node]   # exit 0 fixed, 1 not fixed, 2 error
 scenarios/kubelet-down/reset.sh [node]
 ```
 
-Without a node, `verify.sh` and `reset.sh` use the node of the active injection. Run
+Without a node, `verify.sh` and `reset.sh` use the node that scenario broke last. Run
 `reset.sh` at the end, also after a successful `verify.sh`.
 
 `reset.sh` never overwrites a change it does not recognise. In the scenarios where
 everything happens inside the namespace `break-fix-app` (6, 8 and 9), a different wrong
-edit therefore keeps the namespace. To give up and discard your changes in it:
+edit therefore keeps the namespace. The exception is a missing Deployment, Service or
+`client` pod: then there is nothing left to check, and the reset deletes the namespace. To
+give up and discard your changes in it:
 
 ```bash
 K8S_BREAK_FIX_ABANDON=1 scripts/random.sh reset   # or the scenario's reset.sh
@@ -117,7 +123,7 @@ depends on the scenario, from 60 to 180 seconds:
 
 | Scenario | Default `VERIFY_TIMEOUT` |
 | --- | --- |
-| kubelet-down, service-no-endpoints, service-wrong-targetport | 60 s |
+| kubelet-down, service-no-endpoints, service-wrong-targetport | 60 s (service-wrong-targetport also waits up to `VERIFY_POD_TIMEOUT`=60 s if it needs a test pod) |
 | kubelet-misconfig, readiness-probe-failing | 90 s (readiness-probe-failing also waits up to `VERIFY_POD_TIMEOUT`=60 s for its test pod) |
 | containerd-down, cni-cross-node, coredns-broken, kube-proxy-broken, kube-scheduler-misconfig | 120 s (cni-cross-node also waits up to `VERIFY_POD_TIMEOUT`=180 s for its test pods) |
 | kube-apiserver-misconfig | 180 s |
@@ -125,7 +131,8 @@ depends on the scenario, from 60 to 180 seconds:
 `verify.sh --once` (used by the self-test) does not wait for a fix to take effect. It answers
 at once while the scenario is broken. On a repaired cluster it can still take a few seconds
 for a second reading (kubelet-misconfig), or as long as its test pods need to start
-(containerd-down, cni-cross-node, readiness-probe-failing, kube-scheduler-misconfig).
+(containerd-down, cni-cross-node, readiness-probe-failing, kube-scheduler-misconfig, and
+service-wrong-targetport if the container does not declare the port).
 
 ### Sync from the Mac
 

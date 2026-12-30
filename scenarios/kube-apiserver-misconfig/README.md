@@ -21,3 +21,6 @@ export K8S_BREAK_FIX_LAB=1
 ./verify.sh [node]    # check your fix (VERIFY_TIMEOUT=180 by default)
 ./reset.sh [node]     # give up and restore the healthy state
 ```
+
+A kubelet that restarts while the API server is down can miss a repair made afterwards. If
+you restarted it before the repair, restart it once more after it. `reset.sh` does so itself.

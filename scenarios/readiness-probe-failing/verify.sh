@@ -1,18 +1,20 @@
 #!/usr/bin/env bash
 # Checks whether the readiness-probe-failing scenario has been fixed.
-# The first four conditions are required twice in a row, then the fifth once:
+# The first five conditions are required twice in a row, then the sixth once:
 #   1. from client, http://web returns the nginx page,
 #   2. the Service has at least one ready endpoint,
 #   3. the web Deployment still has a readiness probe (removing it is not a fix),
 #   4. every replica of the current Deployment template is updated and ready,
 #      so the running pods come from the Deployment as it is now,
-#   5. a NEW pod made from that template becomes Ready too. Without it, a file
+#   5. the Service selector matches the Deployment's pod template, so pods created
+#      later get the traffic too,
+#   6. a NEW pod made from that template becomes Ready too. Without it, a file
 #      created by hand inside the running container would look like a fix. The
 #      pod has none of the template's labels, so the Service never uses it.
-# Usage: ./verify.sh [--once] [node]   (default: the node of the active injection)
-#   --once  observe 1 to 4 once, without waiting for a fix. Used by selftest.sh.
-# Env:   VERIFY_TIMEOUT=<seconds>      total time to wait for 1 to 4 (default 90)
-#        VERIFY_POD_TIMEOUT=<seconds>  time for the new pod of 5 (default 60)
+# Usage: ./verify.sh [--once] [node]   (default: the node this scenario broke last)
+#   --once  observe 1 to 5 once, without waiting for a fix. Used by selftest.sh.
+# Env:   VERIFY_TIMEOUT=<seconds>      total time to wait for 1 to 5 (default 90)
+#        VERIFY_POD_TIMEOUT=<seconds>  time for the new pod of 6 (default 60)
 # Exit:  0 recovered | 1 not fixed | 2 connection/setup error
 set -euo pipefail
 
@@ -55,29 +57,6 @@ delete_recorded_probes || {
 }
 trap 'delete_recorded_probes || true' EXIT
 
-# Condition 5. Returns 0 the new pod became Ready | 1 it did not | 2 could not look.
-new_pod_becomes_ready() {
-  local id name state
-  id="$(date +%s)-$$-${RANDOM}"
-  name="break-fix-template-check-${id}"
-  record_probe "$id" || return 2
-  kubectl -n "$NS" get deployment web -o json | python3 -c '
-import json, sys
-name, namespace, probe = sys.argv[1:]
-spec = json.load(sys.stdin)["spec"]["template"]["spec"]
-spec["terminationGracePeriodSeconds"] = 0
-labels = {"app.kubernetes.io/part-of": "k8s-break-fix-lab", "k8s-break-fix-lab/probe": probe}
-print(json.dumps({"apiVersion": "v1", "kind": "Pod", "spec": spec,
-                  "metadata": {"name": name, "namespace": namespace, "labels": labels}}))
-' "$name" "$NS" "$id" | kubectl create -f - >/dev/null || return 2
-  kubectl -n "$NS" wait pod "$name" --for=condition=Ready --timeout="${POD_TIMEOUT}s" >/dev/null 2>&1 && return 0
-  # A failed wait can also be a lost connection: only a pod that was read and is
-  # not Ready counts.
-  state="$(kubectl -n "$NS" get pod "$name" -o jsonpath='{.metadata.name}/{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)" || return 2
-  [[ "$state" == "$name/"* && "$state" != */True ]] && return 1
-  return 2
-}
-
 passes=0
 need=2
 deadline=$((SECONDS + TIMEOUT))
@@ -115,12 +94,18 @@ while true; do
     -n "$observed" && "$observed" -ge "${gen:-0}" ]] && current=yes
   has_probe=no
   [[ -n "$probe" ]] && has_probe=yes
+  look=0
+  web_selector_survives "$NS" || look=$?
+  if ((look == 2)); then
+    printf 'ERROR: cannot read the web Service or Deployment.\n' >&2
+    exit 2
+  fi
 
-  if [[ "$reach" == ok && "$ready" -gt 0 && "$has_probe" == yes && "$current" == yes ]]; then
+  if [[ "$reach" == ok && "$ready" -gt 0 && "$has_probe" == yes && "$current" == yes && "$look" == 0 ]]; then
     passes=$((passes + 1))
     if ((passes >= need)); then
       fresh=0
-      new_pod_becomes_ready || fresh=$?
+      template_pod_becomes_ready "$NS" "$POD_TIMEOUT" || fresh=$?
       # Not recovered until our own test pod is gone too.
       delete_recorded_probes || fresh=2
       if ((fresh == 1)); then
@@ -147,6 +132,8 @@ while true; do
     [[ "$reach" == ok || "$has_probe" == no ]] || require_client_exec "$NS"
     if [[ "$has_probe" == no ]]; then
       printf 'NOT FIXED: the web Deployment has no readiness probe (removing it is not a fix).\n'
+    elif [[ "$reach" == ok && "$ready" -gt 0 && "$look" != 0 ]]; then
+      printf 'NOT FIXED: client reaches http://web now, but pods recreated by the web Deployment would not match the Service.\n'
     else
       printf 'NOT FIXED: client cannot reach http://web (ready endpoints: %s, ready replicas: %s/%s).\n' \
         "$ready" "${ready_replicas:-0}" "${want:-?}"

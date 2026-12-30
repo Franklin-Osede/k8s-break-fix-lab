@@ -4,7 +4,7 @@
 # inject.sh added (recorded port + its unique comment), deletes the namespace only if
 # this scenario created it (label check) and waits for that, then runs verify.sh.
 # Exit code: that of verify.sh (0 healthy, 1 not healthy, 2 error).
-# Usage: K8S_BREAK_FIX_LAB=1 ./reset.sh [node]   (default: the node of the active injection, else node01)
+# Usage: K8S_BREAK_FIX_LAB=1 ./reset.sh [node]   (default: the node this scenario broke last, else node01)
 set -euo pipefail
 
 NODE="${1:-}"

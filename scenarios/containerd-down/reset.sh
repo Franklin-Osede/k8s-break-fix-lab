@@ -2,7 +2,7 @@
 # Restores the healthy state for the containerd-down scenario.
 # Safe to run repeatedly. Uses `systemctl start` only: it never enables a
 # service, so a containerd that was disabled before the scenario stays disabled.
-# Usage: K8S_BREAK_FIX_LAB=1 ./reset.sh [node]   (default: the node of the active injection, else node01)
+# Usage: K8S_BREAK_FIX_LAB=1 ./reset.sh [node]   (default: the node this scenario broke last, else node01)
 set -euo pipefail
 
 SCENARIO="containerd-down"

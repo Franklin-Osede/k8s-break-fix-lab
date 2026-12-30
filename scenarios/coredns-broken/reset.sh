@@ -11,7 +11,7 @@
 #     (only if it passed) deletes the namespace and waits for that.
 # Exit code: that of verify.sh when the namespace existed; otherwise 0, or 1 if
 # the Corefile was left in an unexpected state.
-# Usage: K8S_BREAK_FIX_LAB=1 ./reset.sh [node]   (default: the node of the active injection, else node01)
+# Usage: K8S_BREAK_FIX_LAB=1 ./reset.sh [node]   (default: the node this scenario broke last, else node01)
 set -euo pipefail
 
 SCENARIO="coredns-broken"

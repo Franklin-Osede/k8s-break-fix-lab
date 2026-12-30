@@ -5,7 +5,7 @@
 # While the scenario's namespace exists, its client must also reach http://web:
 # that is the task. After reset.sh has removed the namespace, only the traffic
 # between nodes is checked.
-# Usage: ./verify.sh [--once] [node]   (default: the node of the active injection, else node01)
+# Usage: ./verify.sh [--once] [node]   (default: the node this scenario broke last, else node01)
 #   --once  observe once and answer now: one traffic check, no waiting for
 #           recovery (the test pods still need to start). Used by selftest.sh.
 # Env:   VERIFY_TIMEOUT=<seconds>      time to wait for working traffic (default 120)
