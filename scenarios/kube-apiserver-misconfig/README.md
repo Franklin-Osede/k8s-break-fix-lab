@@ -24,3 +24,14 @@ export K8S_BREAK_FIX_LAB=1
 
 A kubelet that restarts while the API server is down can miss a repair made afterwards. If
 you restarted it before the repair, restart it once more after it. `reset.sh` does so itself.
+
+If you changed the same place yourself and it still does not work, `reset.sh` leaves your edit
+and says so. Put back the original, saved before the break, and run `reset.sh` again.
+
+<details><summary>Command (spoiler: it names what was changed)</summary>
+
+```bash
+sudo cp /var/lib/k8s-break-fix/kube-apiserver-misconfig/kube-apiserver.yaml.orig /etc/kubernetes/manifests/kube-apiserver.yaml
+```
+
+</details>

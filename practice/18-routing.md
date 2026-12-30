@@ -32,4 +32,4 @@ The first two responses are cka18 and the last two cka18-sub: a prefix also cove
 
 </details>
 
-Next attempt: deliberately reference a missing Service and identify the route condition that changes.
+Next attempt: deliberately reference a missing Service and identify the route condition that changes. Then create a Gateway of your own in this namespace, from the existing GatewayClass, and attach modern to it.

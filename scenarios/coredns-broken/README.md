@@ -29,3 +29,15 @@ export K8S_BREAK_FIX_LAB=1
 Run the scripts on the control plane. `inject.sh` refuses to start while the namespace
 `break-fix-app` exists. After a manual fix and `scripts/random.sh check`, run
 `scripts/random.sh reset` (or `./reset.sh`) to remove it.
+
+If you changed the same place yourself and it still does not work, `reset.sh` leaves your edit
+and says so. Put back the original, saved before the break, and run `reset.sh` again.
+
+<details><summary>Command (spoiler: it names what was changed)</summary>
+
+```bash
+kubectl -n kube-system create configmap coredns --from-file=Corefile="$HOME/.k8s-break-fix/coredns-broken/Corefile.orig" \
+  --dry-run=client -o yaml | kubectl replace -f -
+```
+
+</details>

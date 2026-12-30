@@ -2,7 +2,7 @@
 
 **12 minutes.** Use the [shared setup](README.md) with lab 17. Confirm kubectl top nodes returns metrics. Use only a dummy secret.
 
-Create ConfigMap settings with MODE=practice and Secret credentials with a nonempty token. Create Deployment api using nginx:1.27-alpine. Load MODE from settings, mount credentials read-only at /run/credentials and set the container CPU request to 100m. Create an autoscaling/v2 HPA named api targeting 60 percent average CPU utilization, minimum two and maximum five replicas.
+Create ConfigMap settings with MODE=practice and Secret credentials with a nonempty key named token. Create Deployment api using nginx:1.27-alpine. Load MODE from settings as an environment variable, mount credentials read-only at /run/credentials and set the container CPU request to 100m. Create an autoscaling/v2 HPA named api targeting 60 percent average CPU utilization, minimum two and maximum five replicas.
 
 <details><summary>Check after the timer</summary>
 

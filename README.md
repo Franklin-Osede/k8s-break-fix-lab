@@ -11,10 +11,11 @@ practice.
 > **Warning:** this lab deliberately breaks clusters. Use it **only** on disposable local
 > training clusters. Never point it at a shared, staging or production cluster.
 
-Labs 1–11 are break-fix scenarios; their real cluster results are below and have to be
-repeated after the last changes. [Labs 12–27](practice/README.md) are timed
-CKA tasks to do by hand; each one was solved and graded on a real cluster, and eleven of them
-have commands that changed afterwards and have to be run again.
+**Status:** all 27 labs are built and were tested on real clusters, most recently on
+2026-12-30. Labs 1–11 are break-fix scenarios; their results are [below](#self-test-scenario-authors).
+[Labs 12–27](practice/README.md) are timed CKA tasks to do by hand; each one was solved and
+graded on a real cluster. What is PENDING is my own practice of them, by hand and against the
+clock.
 [CKA coverage](docs/cka-coverage.md) maps every exam objective to its labs. Start with
 [Lab 12, RBAC](practice/12-rbac.md).
 
@@ -94,6 +95,19 @@ details, which would give the scenario away, in `~/.k8s-break-fix/last-check.log
 Several scenarios share an opening symptom (a worker `NotReady`, or `client` cannot
 reach `http://web`), so the symptom alone does not tell you which one is active.
 
+Your task is the same in all of them. Start with `kubectl get nodes`, then look at the
+namespace `break-fix-app`, if it exists. You are done when `kubectl` works, every node is
+`Ready`, every replica of `web` is ready and, if there is a pod `client`, `http://web` answers
+from it. Aim for 10 minutes, counted from the end of the injection.
+
+Repair the cause. The repair must hold for pods created later, on every node and for the whole
+cluster. Do not get around it: no pods placed by hand, no fixed addresses, no health checks
+removed, no namespace deleted, no node joined again, no `kubeadm init` and no snapshot restored.
+`check` can say no while the page already answers, if the repair would not last.
+
+After `reset`, compare your path with the functions `diagnose` and `fix` of that scenario's
+`drill.sh`.
+
 If you restart the kubelet while the API server is down, restart it once more after your
 repair: it can miss changes made in between.
 
@@ -117,6 +131,11 @@ give up and discard your changes in it:
 ```bash
 K8S_BREAK_FIX_ABANDON=1 scripts/random.sh reset   # or the scenario's reset.sh
 ```
+
+In the scenarios that change a file or the configuration of a component (2, 4, 7 and 11),
+`reset.sh` also leaves an edit of yours that does not work, and says so. The original was saved
+before the break. The page of the scenario has the command that puts it back, folded because it
+names the file; in blind mode, `scripts/random.sh reveal` says which page. Then run `reset` again.
 
 `verify.sh` waits up to `VERIFY_TIMEOUT` seconds for the fix to take effect. The default
 depends on the scenario, from 60 to 180 seconds:
@@ -187,21 +206,21 @@ Kubernetes v1.37.2, containerd 2.2.1, Flannel):
 
 | Scenario | Self-test | Run |
 | --- | --- | --- |
-| kubelet-down | PASS, 14/14 stages, ~1m50s | 2026-12-28, `93269b0` |
-| kubelet-misconfig | PASS, 14/14 stages, ~4m | 2026-12-29, `ebe03d7` |
-| containerd-down | PASS, 14/14 stages, ~2m | 2026-12-29, `ebe03d7` |
-| kube-apiserver-misconfig | PASS, 14/14 stages, ~3m15s | 2026-12-28, `93269b0` |
-| cni-cross-node | PASS, 14/14 stages, ~1m40s | 2026-12-28, `93269b0` |
-| service-no-endpoints | PASS, 14/14 stages, ~1m15s | 2026-12-29, `ebe03d7` |
-| coredns-broken | PASS, 14/14 stages, ~1m30s | 2026-12-28, `93269b0` |
-| service-wrong-targetport | PASS, 14/14 stages, ~1m05s | 2026-12-29, `ebe03d7` |
-| readiness-probe-failing | PASS, 14/14 stages, ~2m20s | 2026-12-29, `ebe03d7` |
-| kube-proxy-broken | PASS, 14/14 stages, ~2m55s | 2026-12-29, `ebe03d7` |
-| kube-scheduler-misconfig | PASS, 14/14 stages, ~2m50s | 2026-12-28, `93269b0` |
+| kubelet-down | PASS, 14/14 stages, ~2m | 2026-12-30, `8f1384d` |
+| kubelet-misconfig | PASS, 14/14 stages, ~3m35s | 2026-12-30, `8f1384d` |
+| containerd-down | PASS, 14/14 stages, ~1m45s | 2026-12-30, `8f1384d` |
+| kube-apiserver-misconfig | PASS, 14/14 stages, ~3m20s | 2026-12-30, `8f1384d` |
+| cni-cross-node | PASS, 14/14 stages, ~2m35s | 2026-12-30, `8f1384d` |
+| service-no-endpoints | PASS, 14/14 stages, ~1m | 2026-12-30, `8f1384d` |
+| coredns-broken | PASS, 14/14 stages, ~1m30s | 2026-12-30, `8f1384d` |
+| service-wrong-targetport | PASS, 14/14 stages, ~50s | 2026-12-30, `8f1384d` |
+| readiness-probe-failing | PASS, 14/14 stages, ~1m20s | 2026-12-30, `8f1384d` |
+| kube-proxy-broken | PASS, 14/14 stages, ~1m30s | 2026-12-30, `8f1384d` |
+| kube-scheduler-misconfig | PASS, 14/14 stages, ~2m40s | 2026-12-30, `8f1384d` |
 
-**PENDING:** these runs are older than the current scripts. After the final audit every
-scenario changed, or uses shared code that changed, so all eleven have to be run again on
-the cluster. Until then only the regression suite covers the current version.
+On the same day and commit I also tried two or three wrong repairs per scenario on that cluster.
+`verify.sh` rejected all of them, and accepted the right one. The script of that run is not in
+this repository, because it contains the solutions.
 
 `drill.sh` contains the solution, and `inject.sh`, `verify.sh` and `reset.sh` name the cause:
 do not read them before practising a scenario.
@@ -246,19 +265,22 @@ bash setup/exam-shell.sh && source ~/.bashrc
 
 ## Scenarios
 
-| Scenario | Symptom |
-| --- | --- |
-| [kubelet-down](scenarios/kubelet-down/README.md) | A worker node is `NotReady`. |
-| [kubelet-misconfig](scenarios/kubelet-misconfig/README.md) | A worker node is `NotReady`. |
-| [containerd-down](scenarios/containerd-down/README.md) | A worker node is `NotReady`. |
-| [kube-apiserver-misconfig](scenarios/kube-apiserver-misconfig/README.md) | `kubectl` cannot reach the API server. Control-plane scenario. |
-| [cni-cross-node](scenarios/cni-cross-node/README.md) | From `client` in `break-fix-app`, `http://web` does not answer. All nodes are `Ready`. |
-| [service-no-endpoints](scenarios/service-no-endpoints/README.md) | From `client` in `break-fix-app`, `http://web` does not answer. All nodes are `Ready`. |
-| [coredns-broken](scenarios/coredns-broken/README.md) | From `client` in `break-fix-app`, `http://web` does not answer. All nodes are `Ready`. |
-| [service-wrong-targetport](scenarios/service-wrong-targetport/README.md) | From `client` in `break-fix-app`, `http://web` does not answer. All nodes are `Ready`. |
-| [readiness-probe-failing](scenarios/readiness-probe-failing/README.md) | From `client` in `break-fix-app`, `http://web` does not answer. All nodes are `Ready`. |
-| [kube-proxy-broken](scenarios/kube-proxy-broken/README.md) | From `client` in `break-fix-app`, `http://web` does not answer. All nodes are `Ready`. |
-| [kube-scheduler-misconfig](scenarios/kube-scheduler-misconfig/README.md) | A new pod of `web` in `break-fix-app` stays `Pending`. All nodes are `Ready`. Control-plane scenario. |
+The targets are my own estimates, counted from the end of the injection. I have not confirmed
+them by practising yet.
+
+| Lab | Scenario | Symptom | Target |
+| ---: | --- | --- | ---: |
+| 1 | [kubelet-down](scenarios/kubelet-down/README.md) | A worker node is `NotReady`. | 5 min |
+| 2 | [kubelet-misconfig](scenarios/kubelet-misconfig/README.md) | A worker node is `NotReady`. | 8 min |
+| 3 | [containerd-down](scenarios/containerd-down/README.md) | A worker node is `NotReady`. | 5 min |
+| 4 | [kube-apiserver-misconfig](scenarios/kube-apiserver-misconfig/README.md) | `kubectl` cannot reach the API server. Control-plane scenario. | 10 min |
+| 5 | [cni-cross-node](scenarios/cni-cross-node/README.md) | From `client` in `break-fix-app`, `http://web` does not answer. All nodes are `Ready`. | 12 min |
+| 6 | [service-no-endpoints](scenarios/service-no-endpoints/README.md) | From `client` in `break-fix-app`, `http://web` does not answer. All nodes are `Ready`. | 8 min |
+| 7 | [coredns-broken](scenarios/coredns-broken/README.md) | From `client` in `break-fix-app`, `http://web` does not answer. All nodes are `Ready`. | 10 min |
+| 8 | [service-wrong-targetport](scenarios/service-wrong-targetport/README.md) | From `client` in `break-fix-app`, `http://web` does not answer. All nodes are `Ready`. | 8 min |
+| 9 | [readiness-probe-failing](scenarios/readiness-probe-failing/README.md) | From `client` in `break-fix-app`, `http://web` does not answer. All nodes are `Ready`. | 8 min |
+| 10 | [kube-proxy-broken](scenarios/kube-proxy-broken/README.md) | From `client` in `break-fix-app`, `http://web` does not answer. All nodes are `Ready`. | 10 min |
+| 11 | [kube-scheduler-misconfig](scenarios/kube-scheduler-misconfig/README.md) | A new pod of `web` in `break-fix-app` stays `Pending`. All nodes are `Ready`. Control-plane scenario. | 10 min |
 
 ## Adding a scenario
 

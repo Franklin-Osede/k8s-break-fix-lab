@@ -19,7 +19,7 @@ kubectl -n "$NS" create -f setup/24.yaml
 
 1. Create StorageClass cka24-keep for that driver, with parameter kind=fast. It waits for the first consumer, and its volumes survive their claims.
 2. Create StorageClass cka24-scratch, the same but its volumes are deleted with their claims. Make it the default class of the cluster.
-3. Create claim ledger, 1Gi, in class cka24-keep. Several pods must be able to use it at once. Create pods writer and reader with busybox:1.36, sleeping, both with the claim at /data. Pod reader must not be able to write.
+3. Create claim ledger, 1Gi, in class cka24-keep. Several pods, on any node, must be able to use it at once. Create pods writer and reader with busybox:1.36, sleeping, both with the claim at /data. Pod reader must not be able to write.
 4. Create claim temp, 500Mi, without naming a class. Only one pod in the whole cluster may use it at a time. Create pod solo with the claim at /data.
 5. Claim old and pod archive belong to a finished project. Delete both, but keep the volume and its data.
 
@@ -35,7 +35,7 @@ kubectl -n "$NS" exec reader -- cat /data/note
 kubectl -n "$NS" exec reader -- touch /data/other
 ```
 
-Both claims are Bound to volumes that nobody created by hand. The access mode of temp is ReadWriteOncePod: ReadWriteOnce would let a second pod on the same node use it. Reader prints hello, and touch fails because the file system is read-only. The volume of old is Released with policy Retain. The policy of a volume is copied from its class when it is created, so changing the class later does not save it.
+Both claims are Bound to volumes that nobody created by hand. The access mode of ledger is ReadWriteMany, because ReadWriteOnce only allows pods of one node. That of temp is ReadWriteOncePod: ReadWriteOnce would let a second pod on the same node use it. Reader prints hello, and touch fails because the file system is read-only. The volume of old is Released with policy Retain. The policy of a volume is copied from its class when it is created, so changing the class later does not save it.
 
 </details>
 

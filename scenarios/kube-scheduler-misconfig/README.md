@@ -25,3 +25,14 @@ export K8S_BREAK_FIX_LAB=1
 
 `inject.sh` refuses to start while the namespace `break-fix-app` exists. After a manual fix
 and `scripts/random.sh check`, run `scripts/random.sh reset` (or `./reset.sh`) to remove it.
+
+If you changed the same place yourself and it still does not work, `reset.sh` leaves your edit
+and says so. Put back the original, saved before the break, and run `reset.sh` again.
+
+<details><summary>Command (spoiler: it names what was changed)</summary>
+
+```bash
+sudo cp /var/lib/k8s-break-fix/kube-scheduler-misconfig/kube-scheduler.yaml.orig /etc/kubernetes/manifests/kube-scheduler.yaml
+```
+
+</details>

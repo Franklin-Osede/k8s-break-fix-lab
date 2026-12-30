@@ -55,7 +55,9 @@ backups; a restore of the VMs that fails halfway leaves them stopped.
 
 `tests/cases/verifiers_accept_right_and_reject_wrong.sh` checks that each `verify.sh`
 accepts the repaired state and rejects two different wrong ones. It uses the fake cluster.
-On the real cluster the self-test covers one correct repair and the untouched break.
+On the real cluster the self-test covers one correct repair and the untouched break. Two or
+three wrong repairs per scenario were also rejected there on 2026-12-30, on commit `8f1384d`, with a
+script that is not in this repository.
 
 ## Known limits
 

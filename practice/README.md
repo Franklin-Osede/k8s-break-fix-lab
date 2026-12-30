@@ -6,8 +6,8 @@ I built these tasks to practise creating and changing resources by hand after wo
 
 | | What it means | Labs 12 to 27 |
 | --- | --- | --- |
-| Reference solution | The task was solved on a real cluster | DONE, 2026-12-28 and 2026-12-29 |
-| Grader | It passed a correct solution and rejected at least two wrong ones on a real cluster | DONE, 2026-12-29 |
+| Reference solution | The task was solved on a real cluster | DONE, 2026-12-28 to 2026-12-30 |
+| Grader | It passed a correct solution and rejected at least two wrong ones on a real cluster | DONE, 2026-12-29 and 2026-12-30 |
 | Practised | I did it by hand, without hints and inside the time limit | PENDING for every lab |
 
 The graders and the reference solutions are not in this repository, because they give the answers away. Use the checks in each brief. A missing prerequisite means blocked, not passed. [CKA coverage](../docs/cka-coverage.md) maps each lab to the exam objectives.
@@ -36,6 +36,30 @@ The graders and the reference solutions are not in this repository, because they
 | [25](25-observe.md) | Read logs and metrics, repair a dying container | 15 min | Resource metrics API |
 | [26](26-services.md) | Expose workloads with every kind of Service | 15 min | Addresses for LoadBalancer Services |
 | [27](27-resilience.md) | Probe a slow application, limit a namespace | 15 min | Nothing else |
+
+## Clusters and add-ons
+
+This is what I ran the labs on. The repository has no script that installs it: follow the linked pages, and use the version that fits your cluster. Labs 12, 14, 15, 16 and 19 also ran on the cluster of the [main README](../README.md#prerequisites), with Flannel. Labs missing from the table need no add-on.
+
+| Labs | What they need | Used here |
+| --- | --- | --- |
+| 13, 13b | A network plugin that enforces NetworkPolicy | [Calico](https://docs.tigera.io/calico/latest/getting-started/kubernetes/self-managed-onprem/onpremises) v3.33.1, installed with its operator |
+| 17, 25 | Resource metrics | [metrics-server](https://github.com/kubernetes-sigs/metrics-server) v0.9.2, with --kubelet-insecure-tls because kubeadm kubelets sign their own certificates. Practice clusters only |
+| 18 | Ingress and Gateway controllers | [Gateway API](https://gateway-api.sigs.k8s.io/) v1.7.0, standard channel, and [Traefik](https://doc.traefik.io/traefik/) v3.8.3 with both Kubernetes providers, behind a NodePort. One IngressClass, one GatewayClass, and one Gateway with an HTTP listener on port 80 that accepts routes from all namespaces |
+| 19, 19c, 21b | Helm 3 or 4 for 19 and 21b, only kubectl for 19c | [Helm](https://helm.sh/docs/intro/install/) v4.3.3 |
+| 20 | A disposable cluster one minor version behind | One control plane and two workers with v1.36.8, upgraded to v1.37.4 |
+| 21, 21b | An operator to use | [cert-manager](https://cert-manager.io/docs/installation/) v1.22.0 |
+| 24 | A CSI driver, and no default StorageClass | [CSI hostpath driver](https://github.com/kubernetes-csi/csi-driver-host-path) v1.19.0, its kubernetes-distributed deployment |
+| 26 | Addresses for LoadBalancer Services | A Calico IPPool with allowedUses LoadBalancer |
+
+Labs 22 and 23 build their own cluster on Ubuntu 24.04 machines. Delete the machines at the end, and create new ones for the next attempt.
+
+| Lab | Machines | Prepared before the timer |
+| --- | --- | --- |
+| 22 | lab22-cp and lab22-node01: 2 CPUs, 2.5 GB of memory, 14 GB of disk each | Names in /etc/hosts. A swap file in use and in /etc/fstab. The three Calico manifests in ~/calico on lab22-cp |
+| 23 | lab23-lb: 1 CPU, 1 GB, 6 GB. lab23-cp1, lab23-cp2 and lab23-cp3: 2 CPUs, 2.5 GB, 14 GB each | Names in /etc/hosts. HAProxy installed on lab23-lb. On the others, everything of tasks 1 and 2 of Lab 22. The Calico manifests in ~/calico on lab23-cp1 |
+
+The manifests are v3_projectcalico_org.yaml, tigera-operator.yaml and custom-resources.yaml of [Calico v3.33.1](https://github.com/projectcalico/calico/tree/v3.33.1/manifests), saved as 1-crds.yaml, 2-operator.yaml and 3-custom-resources.yaml. For Lab 23 the last one keeps only its first object, the Installation: the rest is optional and those machines are small.
 
 ## Getting the files
 

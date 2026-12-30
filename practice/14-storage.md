@@ -10,7 +10,7 @@ kubectl get pv cka14-data --ignore-not-found
 
 ## Task
 
-Create a StorageClass cka14-local with provisioner kubernetes.io/no-provisioner and delayed binding. Create a 1Gi local PV cka14-data backed by that directory with Retain, ReadWriteOnce and node affinity to the worker. Request 512Mi in PVC data using this class. Use a BusyBox 1.36 pod writer running sleep 3600, mounting data at /data. Let the scheduler select the node. Save your pod manifest.
+Create a StorageClass cka14-local with provisioner kubernetes.io/no-provisioner and delayed binding. Create a 1Gi local PV cka14-data backed by that directory with Retain, ReadWriteOnce and node affinity to the worker. Request 512Mi with ReadWriteOnce in PVC data using this class. Use a BusyBox 1.36 pod writer running sleep 3600, mounting data at /data. Let the scheduler select the node. Save your pod manifest.
 
 <details><summary>Check after the timer</summary>
 
