@@ -5,8 +5,8 @@ disposable local kubeadm cluster. A script breaks something, you diagnose and fi
 the usual tools (`kubectl`, `ssh`, `systemctl`, `journalctl`, ...), and another script
 checks your fix.
 
-I built it for CKA preparation. It grows only with scenarios that come out of my own
-practice.
+I built it for CKA preparation: break-fix scenarios for troubleshooting, and timed tasks for
+the other exam objectives.
 
 > **Warning:** this lab deliberately breaks clusters. Use it **only** on disposable local
 > training clusters. Never point it at a shared, staging or production cluster.
@@ -318,4 +318,5 @@ Built by Franklin Osede, platform and DevOps engineer.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE), except the kube-state-metrics manifests in `practice/component/`, which are
+under the [Apache License 2.0](practice/component/LICENSE).
