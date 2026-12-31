@@ -72,7 +72,8 @@ PARTIAL means that something is still missing for at least one lab of the row.
 
 - Labs 1 to 11: all eleven self-tests passed on 2026-12-30, on commit `8f1384d`; the results
   are in the [README](../README.md). On the same commit and cluster, each checker rejected at
-  least two wrong repairs and accepted the right one.
+  least two wrong repairs and accepted the right one. Labs 2 and 7 were corrected later that
+  day and run again, with their self-tests and the wrong repairs that led to the correction.
 - Labs 12 to 27: between 2026-12-28 and 2026-12-30 each one was solved on a real cluster, and
   its checker passed a correct solution and rejected at least two wrong ones there. On
   2026-12-30 the commands of every page changed after its first run were executed as they are

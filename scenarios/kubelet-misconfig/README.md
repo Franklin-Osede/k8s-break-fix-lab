@@ -8,7 +8,7 @@ After injection, `kubectl get nodes` reports the target node (default `node01`) 
 ## Goal
 
 Bring the node back to `Ready` without deleting, draining or re-joining it, and keep it
-`Ready`.
+`Ready`. `kubectl logs` and `kubectl exec` must work for the pods on it.
 
 ## Run
 

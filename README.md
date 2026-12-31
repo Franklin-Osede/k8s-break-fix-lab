@@ -97,8 +97,9 @@ reach `http://web`), so the symptom alone does not tell you which one is active.
 
 Your task is the same in all of them. Start with `kubectl get nodes`, then look at the
 namespace `break-fix-app`, if it exists. You are done when `kubectl` works, every node is
-`Ready`, every replica of `web` is ready and, if there is a pod `client`, `http://web` answers
-from it. Aim for 10 minutes, counted from the end of the injection.
+`Ready`, `kubectl logs` and `kubectl exec` work for pods on every node, every replica of `web`
+is ready and, if there is a pod `client`, `http://web` answers from it. Aim for 10 minutes,
+counted from the end of the injection.
 
 Repair the cause. The repair must hold for pods created later, on every node and for the whole
 cluster. Do not get around it: no pods placed by hand, no fixed addresses, no health checks
@@ -207,20 +208,24 @@ Kubernetes v1.37.2, containerd 2.2.1, Flannel):
 | Scenario | Self-test | Run |
 | --- | --- | --- |
 | kubelet-down | PASS, 14/14 stages, ~2m | 2026-12-30, `8f1384d` |
-| kubelet-misconfig | PASS, 14/14 stages, ~3m35s | 2026-12-30, `8f1384d` |
+| kubelet-misconfig | PASS, 14/14 stages, ~3m45s | 2026-12-30, corrected scripts |
 | containerd-down | PASS, 14/14 stages, ~1m45s | 2026-12-30, `8f1384d` |
 | kube-apiserver-misconfig | PASS, 14/14 stages, ~3m20s | 2026-12-30, `8f1384d` |
 | cni-cross-node | PASS, 14/14 stages, ~2m35s | 2026-12-30, `8f1384d` |
 | service-no-endpoints | PASS, 14/14 stages, ~1m | 2026-12-30, `8f1384d` |
-| coredns-broken | PASS, 14/14 stages, ~1m30s | 2026-12-30, `8f1384d` |
+| coredns-broken | PASS, 14/14 stages, ~1m25s | 2026-12-30, corrected scripts |
 | service-wrong-targetport | PASS, 14/14 stages, ~50s | 2026-12-30, `8f1384d` |
 | readiness-probe-failing | PASS, 14/14 stages, ~1m20s | 2026-12-30, `8f1384d` |
 | kube-proxy-broken | PASS, 14/14 stages, ~1m30s | 2026-12-30, `8f1384d` |
 | kube-scheduler-misconfig | PASS, 14/14 stages, ~2m40s | 2026-12-30, `8f1384d` |
 
-On the same day and commit I also tried two or three wrong repairs per scenario on that cluster.
-`verify.sh` rejected all of them, and accepted the right one. The script of that run is not in
-this repository, because it contains the solutions.
+"Corrected scripts" means the change that followed a review of the repository: those two
+scenarios were fixed, and tested again just before the change was committed.
+
+On the same day, on commit `8f1384d`, I also tried two or three wrong repairs per scenario on
+that cluster. `verify.sh` rejected all of them, and accepted the right one. The review then
+found one more that it accepted; it is part of that correction. The script of that run is not
+in this repository, because it contains the solutions.
 
 `drill.sh` contains the solution, and `inject.sh`, `verify.sh` and `reset.sh` name the cause:
 do not read them before practising a scenario.

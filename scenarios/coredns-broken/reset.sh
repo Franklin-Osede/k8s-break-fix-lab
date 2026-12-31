@@ -5,12 +5,13 @@
 #     exactly the injected one (same checksum), then restarts CoreDNS. If it was
 #     already fixed by hand back to the original, only the records are removed.
 #     If the injected typo is gone but something else changed, that change is
-#     kept. If the typo is still there with other changes, the Corefile is left
-#     untouched with a warning.
+#     kept, and the saved original is removed only after verify.sh proves that
+#     names resolve with it. If the typo is still there with other changes, the
+#     Corefile is left untouched with a warning.
 #   - Workload: if this scenario created the namespace, runs verify.sh, then
 #     (only if it passed) deletes the namespace and waits for that.
 # Exit code: that of verify.sh when the namespace existed; otherwise 0, or 1 if
-# the Corefile was left in an unexpected state.
+# the Corefile was left in an unexpected or unproven state.
 # Usage: K8S_BREAK_FIX_LAB=1 ./reset.sh [node]   (default: the node this scenario broke last, else node01)
 set -euo pipefail
 
@@ -47,8 +48,16 @@ restart_coredns() {
     die "CoreDNS did not become ready after the restore."
 }
 
+# An edit that is not the original and not proven to work: it stays, and so does
+# the saved original, which the command in README.md puts back.
+keep_edit() { # <reason>
+  log "$1 Your edit of the CoreDNS Corefile is left as it is. Original saved in ${ORIG}; put it back (see README.md of this scenario) and run this reset again."
+}
+
 # --- CoreDNS -----------------------------------------------------------------
 unexpected=0
+edited=0
+edited_sha=""
 if [[ -f "$ORIG" && -f "$SHA" ]]; then
   read_corefile "$LIVE" || die "Cannot read the CoreDNS ConfigMap."
   if [[ "$(file_sha "$LIVE")" == "$(cat "$SHA")" ]]; then
@@ -66,9 +75,18 @@ if [[ -f "$ORIG" && -f "$SHA" ]]; then
   elif ! grep -q 'kubernets ' "$LIVE"; then
     # Neither the injected nor the original Corefile, and the injected typo is
     # gone: somebody fixed it and changed something else. That change is not
-    # ours to undo. The injection is over once CoreDNS runs with it.
-    kubectl -n kube-system rollout status deployment/coredns --timeout=15s >/dev/null 2>&1 || restart_coredns
-    rm -f "$ORIG" "${DIR}/Corefile.injected" "$SHA" "$LIVE"
+    # ours to undo. That CoreDNS runs with it does not prove that it serves the
+    # cluster names, so the records stay until verify.sh passes (below).
+    edited=1
+    edited_sha="$(file_sha "$LIVE")"
+    rm -f "$LIVE"
+    if ! kubectl -n kube-system rollout status deployment/coredns --timeout=15s >/dev/null 2>&1; then
+      kubectl -n kube-system rollout restart deployment/coredns >/dev/null || die "Could not restart CoreDNS."
+      if ! kubectl -n kube-system rollout status deployment/coredns --timeout="${TIMEOUT}s" >/dev/null 2>&1; then
+        keep_edit "CoreDNS does not become ready with the current Corefile."
+        exit 1
+      fi
+    fi
     log "The injected typo is gone from the CoreDNS Corefile; it has other changes, left as they are."
   else
     unexpected=1
@@ -85,6 +103,10 @@ if [[ "$NS_STATE" != ours ]]; then
   if ((unexpected == 1)); then
     exit 1
   fi
+  if ((edited == 1)); then
+    keep_edit "Without the namespace ${NS} of this scenario, nothing can prove that names resolve."
+    exit 1
+  fi
   state_mark_recovered "$SCENARIO" "$NODE"
   exit 0
 fi
@@ -92,6 +114,10 @@ fi
 # An interrupted inject can leave the namespace without its whole workload.
 if delete_incomplete_workload "$NS" "$NS_UID" "$TIMEOUT"; then
   ((unexpected == 0)) || exit 1
+  if ((edited == 1)); then
+    keep_edit "Without the workload of this scenario, nothing can prove that names resolve."
+    exit 1
+  fi
   state_mark_recovered "$SCENARIO" "$NODE"
   exit 0
 fi
@@ -104,7 +130,22 @@ verify_without_marking "${SCRIPT_DIR}/verify.sh" "$NODE" || rc=$?
 # check again, instead of finding nothing and calling it recovered.
 if ((rc != 0)); then
   log "Verification failed; namespace ${NS} kept so the next reset can check again."
+  if ((edited == 1)); then keep_edit "It is not proven to work."; fi
   exit "$rc"
+fi
+
+# The edit works: its records can go, but only if it is still the Corefile that
+# was there before the check.
+if ((edited == 1)); then
+  read_corefile "$LIVE" || die "Cannot read the CoreDNS ConfigMap; the saved original is kept."
+  now_sha="$(file_sha "$LIVE")"
+  rm -f "$LIVE"
+  if [[ "$now_sha" != "$edited_sha" ]]; then
+    log "WARNING: the CoreDNS Corefile changed again during the check; everything is kept so the next reset can check again."
+    exit 1
+  fi
+  rm -f "$ORIG" "${DIR}/Corefile.injected" "$SHA"
+  log "The changed Corefile works: kept as it is, injection records removed."
 fi
 
 delete_scenario_namespace "$NS" "$NS_UID" "$TIMEOUT"

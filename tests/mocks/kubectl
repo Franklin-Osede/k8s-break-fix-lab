@@ -17,6 +17,11 @@ Environment switches:
   MOCK_POD_DELETE_FAIL=1 deleting pods fails
   MOCK_PARTIAL_OK=1     the Lab 5 test pods print ok, then kubectl exec exits 1
   MOCK_READYZ_FAIL=1    /readyz prints ok, but kubectl exits 1
+  COREDNS_NEVER_READY=1 the coredns rollout never completes, not even after a restart
+  MOCK_KUBELET_API=lost the request to a kubelet through the API server fails, and so does
+                        every later read of a node (the API server went away)
+                        Otherwise that request is refused while the Lab 2 kubelet config
+                        under the mock root has no clientCAFile, like on the real node
   MOCK_DEPLOY_CONCURRENT=1  the probe path becomes /index.html right before every patch
   MOCK_SVC_DRIFT=1      the selector of Service web becomes app=other after every patch
   NS_CHECK=fail         only inject's check whether the namespace exists fails
@@ -169,6 +174,15 @@ if os.environ.get("MOCK_BREAK_MANIFEST") and ("get nodes --request-timeout" in j
 if "get nodes --request-timeout" in j and os.environ.get("MOCK_NODES_FORBIDDEN"):
     sys.stderr.write('Error from server (Forbidden): nodes is forbidden: User "x" cannot list resource "nodes"\n')
     sys.exit(1)
+if a[:2] == ["get", "--raw"] and a[2].startswith("/api/v1/nodes/") and a[2].endswith("/proxy/healthz"):
+    if os.environ.get("MOCK_KUBELET_API") == "lost":
+        open(os.path.join(S, "api-lost"), "w").close()
+        refused()
+    kcfg = os.path.join(S, "root/var/lib/kubelet/config.yaml")
+    if os.path.exists(kcfg) and "clientCAFile:" not in open(kcfg).read():
+        sys.stderr.write("error: You must be logged in to the server (the server has asked for the client to provide credentials)\n")
+        sys.exit(1)
+    out("ok")
 if "--raw=/readyz" in j:
     out("ok", 1 if os.environ.get("MOCK_READYZ_FAIL") else 0)
 if os.environ.get("API_NS") == "down" and "namespace" in j and "break-fix-app" in j and "create configmap" not in j:
@@ -201,7 +215,8 @@ owner = open(NS).read() if ns_exists else ""
 NSU, NSM = os.path.join(S, "ns-uid"), os.path.join(S, "ns-mark")
 ns_uid = open(NSU).read() if os.path.exists(NSU) else "uid-ns-1"
 ns_mark = open(NSM).read() if os.path.exists(NSM) else ""
-dns_ok = ((not os.path.exists(CF) or "kubernets " not in open(CF).read())
+# Names resolve only if the kubernetes plugin is there and serves cluster.local.
+dns_ok = ((not os.path.exists(CF) or re.search(r"^\s*kubernetes\s.*\bcluster\.local\b", open(CF).read(), re.M))
           and not os.environ.get("DNS_ALWAYS_BROKEN"))
 SVC = os.path.join(S, "svc-target")   # targetPort of Service web (default 80)
 target = open(SVC).read().strip() if os.path.exists(SVC) else "80"
@@ -233,6 +248,8 @@ if "get nodes -l" in j:
 if "component=kube-apiserver" in j:
     out("")
 if a[:2] == ["get", "node"] and "Ready" in j:
+    if os.path.exists(os.path.join(S, "api-lost")):
+        refused()
     # MOCK_NODE_READY wins; otherwise the node is NotReady while the Lab 2
     # kubelet config under the mock root points to a missing CA file.
     if "MOCK_NODE_READY" in os.environ:
@@ -504,6 +521,9 @@ if "exec client" in j:
         out("<title>Welcome to nginx!</title>\n")
     out("")
 STUCK = os.path.join(S, "coredns-stuck")
+if "rollout status" in j and "coredns" in j and os.environ.get("COREDNS_NEVER_READY"):
+    sys.stderr.write("error: timed out waiting for the condition\n")
+    sys.exit(1)
 if "rollout" in j and "coredns" in j and os.path.exists(STUCK):
     if "rollout restart" in j:
         os.remove(STUCK)

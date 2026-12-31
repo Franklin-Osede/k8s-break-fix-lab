@@ -28,11 +28,11 @@ The cases are in `tests/cases/`; how to run them is in the [README](../README.md
 | kubelet-down, containerd-down | `reset.sh` starts the service only while the injection is pending |
 | containerd-down, cni-cross-node, service-wrong-targetport, readiness-probe-failing, kube-scheduler-misconfig | Test pods are recorded: those left by a failed cleanup are deleted later, other pods never |
 | kubelet-misconfig, containerd-down | The drill accepts only journal lines written after the injection |
-| kubelet-misconfig | An edit made during inject or reset is kept; a manual fix clears the records; the kubelet is restarted after an interrupted reset |
+| kubelet-misconfig | `Ready` is not enough: the kubelet must also answer the API server, or `kubectl logs` and `exec` fail; if the API server itself went away, that is an error, not "not fixed"; an edit made during inject or reset is kept; a manual fix clears the records; the kubelet is restarted after an interrupted reset |
 | kubelet-misconfig, kube-apiserver-misconfig | Slow answers from a healthy cluster are not reported as not fixed |
 | kube-apiserver-misconfig | Works with the API server down: the cluster is identified offline by its CA fingerprint; a manifest fixed by hand, or edited during inject or reset, is kept; if the original manifest is in place and the API server does not come back, `reset.sh` restarts the kubelet once |
 | cni-cross-node | Only the firewall rule with this injection's unique comment is removed; `client` must reach `http://web`, not only traffic between nodes work |
-| coredns-broken | `inject.sh` waits for the crash and replaces only pods of the CoreDNS Deployment; the resolved address must be the ClusterIP; other valid changes to the Corefile are kept |
+| coredns-broken | `inject.sh` waits for the crash and replaces only pods of the CoreDNS Deployment; the resolved address must be the ClusterIP; other valid changes to the Corefile are kept; the saved original is deleted only after names resolve with the edited Corefile, and `reset.sh` says where it is until then |
 | service-wrong-targetport | A `targetPort` given by name is a valid fix, and so is a number the container does not declare, if a new pod serves the page on it; a selector that only the running pod matches is not |
 | readiness-probe-failing | Removing the probe is not a fix; another valid path is; a new pod made from the template must become Ready too; a selector that only the running pod matches is not a fix |
 | kube-proxy-broken | The affinity is removed only with the recorded mark and an unchanged spec, otherwise the command to remove it is printed; every node needs kube-proxy |
@@ -57,7 +57,10 @@ backups; a restore of the VMs that fails halfway leaves them stopped.
 accepts the repaired state and rejects two different wrong ones. It uses the fake cluster.
 On the real cluster the self-test covers one correct repair and the untouched break. Two or
 three wrong repairs per scenario were also rejected there on 2026-12-30, on commit `8f1384d`, with a
-script that is not in this repository.
+script that is not in this repository. Later that day two more wrong repairs were found that
+those runs had missed: one that `verify.sh` of kubelet-misconfig accepted, and one after which
+`reset.sh` of coredns-broken deleted the saved original. Both are fixed, have cases here, and
+were repeated on the real cluster with the fixed scripts.
 
 ## Known limits
 
